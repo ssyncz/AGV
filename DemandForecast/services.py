@@ -9,17 +9,33 @@ import numpy as np
 import pandas as pd
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from statsmodels.tsa.statespace.sarimax import SARIMAX
+from statsmodels.tsa.stattools import adfuller
 
 
 MODEL_LABELS = {
     "moving_average": "移动平均",
     "holt_winters": "Holt-Winters",
-    "arima": "ARIMA",
+    "arima": "ARIMA/SARIMA",
     "lightgbm": "LightGBM（日历+滞后）",
 }
 
 ALL_MODELS = tuple(MODEL_LABELS)
 RANDOM_SEED = 42
+BACKTEST_FOLDS = 3
+MIN_TRAIN_POINTS = 20
+SYNTHETIC_SERIES = "synthetic"
+STORE_ITEM_SALES_SERIES = "store_item_sales_daily"
+
+
+LIGHTGBM_PARAM_CANDIDATES = (
+    (700, 0.04, 31),
+    (250, 0.04, 31),
+    (400, 0.03, 31),
+    (900, 0.02, 31),
+    (500, 0.06, 15),
+    (350, 0.08, 15),
+    (600, 0.04, 15),
+)
 
 
 class DemandForecastError(ValueError):
@@ -54,9 +70,13 @@ SERIES_DIR = Path(__file__).resolve().parent.parent / "datasets" / "forecast"
 
 SERIES_SOURCES = {
     "online_retail_daily": "UCI Online Retail 真实交易按天聚合（2010-12 ~ 2011-12，541,909 条交易）",
+    STORE_ITEM_SALES_SERIES: "2013–2017 年，10 家门店、50 个商品的每日总销量，单位为件",
 }
-
-
+SERIES_LABELS = {
+    SYNTHETIC_SERIES: "内置合成订单",
+    "online_retail_daily": "Online Retail 真实日订单",
+    STORE_ITEM_SALES_SERIES: "门店商品日销量",
+}
 
 # ---- 列名别名：兼容老师给的 date/store/item/sales 格式 ----
 _DATE_ALIASES = ("date", "日期", "dt", "day", "datetime", "time")
@@ -120,28 +140,43 @@ def standardize_frame(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 def available_series() -> list[dict]:
-    """列出 datasets/forecast 下可直接预测的真实订单序列。"""
-    if not SERIES_DIR.is_dir():
-        return []
-    series_list = []
+    """列出满足预测样本要求的命名序列。"""
+    synthetic = generate_order_series()
+    counts = [item["order_count"] for item in synthetic]
+    series_list = [{
+        "name": SYNTHETIC_SERIES,
+        "label": SERIES_LABELS[SYNTHETIC_SERIES],
+        "file": None,
+        "points": len(synthetic),
+        "start": synthetic[0]["date"],
+        "end": synthetic[-1]["date"],
+        "total": float(sum(counts)),
+        "mean": round(float(np.mean(counts)), 2),
+        "source": "内置合成演示序列",
+    }]
     for path in sorted(SERIES_DIR.glob("*.csv")):
+        if path.stem == SYNTHETIC_SERIES:
+            continue
         try:
             frame = pd.read_csv(path)
-        except Exception:  # noqa: BLE001 - 坏文件跳过，不影响其他序列
+            if not {"date", "order_count"}.issubset(frame.columns):
+                continue
+            frame = _normalize_history(frame)
+        except (ValueError, OSError):
             continue
-        if not {"date", "order_count"}.issubset(frame.columns) or frame.empty:
-            continue
-        values = pd.to_numeric(frame["order_count"], errors="coerce")
+        values = frame["order_count"]
         series_list.append(
             {
                 "name": path.stem,
+                "label": SERIES_LABELS.get(path.stem, path.stem),
                 "file": path.name,
                 "points": int(len(frame)),
-                "start": str(frame["date"].iloc[0]),
-                "end": str(frame["date"].iloc[-1]),
+                "start": frame["date"].iloc[0].date().isoformat(),
+                "end": frame["date"].iloc[-1].date().isoformat(),
                 "total": float(values.sum()),
                 "mean": round(float(values.mean()), 2),
                 "source": SERIES_SOURCES.get(path.stem, "本地数据集"),
+                "unit": "件" if path.stem == STORE_ITEM_SALES_SERIES else None,
             }
         )
     return series_list
@@ -159,7 +194,9 @@ def _resolve_series_path(name: str) -> Path:
 
 
 def load_series(name: str) -> list[dict]:
-    """按名称读取真实订单序列，返回可直接交给 forecast_demand 的记录列表。"""
+    """按名称读取内置序列，返回可直接交给 forecast_demand 的记录列表。"""
+    if name == SYNTHETIC_SERIES:
+        return generate_order_series()
     frame = pd.read_csv(_resolve_series_path(name))
     if not {"date", "order_count"}.issubset(frame.columns):
         raise DemandForecastError("订单序列必须包含 date 与 order_count 字段。")
@@ -207,30 +244,56 @@ def _normalize_history(history: Iterable[dict] | pd.DataFrame, meta: dict | None
 
 
 def _moving_average_forecast(
-    values: np.ndarray, horizon: int, window: int | None = None
+    values: np.ndarray,
+    horizon: int,
+    window: int | None = None,
+    seasonal_period: int = 7,
+    seasonal: bool = False,
 ) -> np.ndarray:
     history = [float(value) for value in values]
-    window = min(window or 7, len(history))
+    window = max(1, min(window or 7, len(history)))
+    period = max(1, int(seasonal_period))
     result = []
     for _ in range(horizon):
-        forecast = float(np.mean(history[-window:]))
+        if seasonal and period > 1 and len(history) >= period:
+            positions = [
+                len(history) - period * step
+                for step in range(1, window + 1)
+                if len(history) - period * step >= 0
+            ]
+            forecast = (
+                float(np.mean([history[position] for position in positions]))
+                if positions
+                else float(np.mean(history[-window:]))
+            )
+        else:
+            forecast = float(np.mean(history[-window:]))
         result.append(forecast)
         history.append(forecast)
     return np.asarray(result, dtype=float)
 
 
 def _holt_winters_forecast(
-    values: np.ndarray, horizon: int, seasonal_period: int = 7
+    values: np.ndarray,
+    horizon: int,
+    seasonal_period: int = 7,
+    params: dict | None = None,
 ) -> np.ndarray:
+    params = params or {}
     series = pd.Series(values, dtype=float)
     period = max(2, int(seasonal_period))
-    use_seasonal = len(series) >= 2 * period
+    trend = params.get("trend", "add")
+    seasonal = params.get("seasonal", "add")
+    use_seasonal = seasonal in {"add", "mul"} and len(series) >= 2 * period
+    if (trend == "mul" or seasonal == "mul") and np.any(series.to_numpy() <= 0):
+        raise ValueError("乘法 Holt-Winters 要求订单量全部大于 0")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         model = ExponentialSmoothing(
             series,
-            trend="add",
-            seasonal="add" if use_seasonal else None,
+            trend=trend,
+            seasonal=seasonal if use_seasonal else None,
+            damped_trend=bool(params.get("damped_trend", False)) if trend else False,
             seasonal_periods=period if use_seasonal else None,
             initialization_method="estimated",
         )
@@ -239,16 +302,26 @@ def _holt_winters_forecast(
     return np.asarray(forecast, dtype=float)
 
 
-def _arima_forecast(values: np.ndarray, horizon: int) -> np.ndarray:
+def _arima_forecast(
+    values: np.ndarray,
+    horizon: int,
+    params: dict | None = None,
+) -> np.ndarray:
+    params = params or {}
+    order = tuple(params.get("order", (1, 1, 1)))
+    seasonal_order = tuple(params.get("seasonal_order", (0, 0, 0, 0)))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         model = SARIMAX(
             values,
-            order=(1, 1, 1),
+            order=order,
+            seasonal_order=seasonal_order,
             enforce_stationarity=False,
             enforce_invertibility=False,
         )
-        fitted = model.fit(disp=False)
+        fitted = model.fit(disp=False, maxiter=60)
+        if not fitted.mle_retvals.get("converged", False):
+            raise ValueError("ARIMA 参数估计未收敛")
         forecast = fitted.get_forecast(steps=horizon).predicted_mean
     return np.asarray(forecast, dtype=float)
 
@@ -277,7 +350,13 @@ def _lightgbm_vector(history: np.ndarray, when: pd.Timestamp) -> list[float]:
     return feats
 
 
-def _lightgbm_forecast(values: np.ndarray, horizon: int, dates=None) -> np.ndarray:
+def _lightgbm_forecast(
+    values: np.ndarray,
+    horizon: int,
+    dates=None,
+    params: dict | None = None,
+    future_dates=None,
+) -> np.ndarray:
     """LightGBM 递推多步预测（每预测一天把预测值并入历史）。"""
     import lightgbm as lgb
 
@@ -287,19 +366,41 @@ def _lightgbm_forecast(values: np.ndarray, horizon: int, dates=None) -> np.ndarr
     dates = pd.DatetimeIndex(dates)
     start = min(365, max(0, len(values) // 3))
     if len(values) - start < 60:
-        raise ValueError("LightGBM 需要至少约 400 天历史数据")
+        raise ValueError("LightGBM 可用训练样本不足 60 条")
 
     X = np.asarray([_lightgbm_vector(values[:i], dates[i]) for i in range(start, len(values))], float)
     y = values[start:]
-    model = lgb.LGBMRegressor(
-        n_estimators=700, learning_rate=0.04, num_leaves=31, min_child_samples=20,
-        subsample=0.9, colsample_bytree=0.9, random_state=RANDOM_SEED, verbose=-1, n_jobs=4,
-    )
+    model_params = {
+        "n_estimators": 700,
+        "learning_rate": 0.04,
+        "num_leaves": 31,
+        "min_child_samples": 20,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "random_state": RANDOM_SEED,
+        "verbose": -1,
+        "n_jobs": 4,
+    }
+    model_params.update(params or {})
+    model_params.setdefault("random_state", RANDOM_SEED)
+    model_params.setdefault("verbose", -1)
+    model_params.setdefault("n_jobs", 4)
+    model = lgb.LGBMRegressor(**model_params)
     model.fit(X, y)
 
-    step_days = float(pd.Series(dates).diff().dt.days.dropna().median() or 1)
-    freq = "MS" if step_days >= 25 else ("W" if step_days >= 6 else "D")
-    future_dates = pd.date_range(dates[-1], periods=horizon + 1, freq=freq)[1:]
+    if future_dates is None:
+        step_days = float(pd.Series(dates).diff().dt.days.dropna().median() or 1)
+        step_days = max(1, int(round(step_days)))
+        future_dates = pd.date_range(
+            dates[-1],
+            periods=horizon + 1,
+            freq=pd.Timedelta(days=step_days),
+        )[1:]
+    else:
+        future_dates = pd.DatetimeIndex(future_dates)
+        if len(future_dates) < horizon:
+            raise ValueError("未来日期数量少于预测期数")
+        future_dates = future_dates[:horizon]
 
     history = list(values)
     preds = []
@@ -311,6 +412,124 @@ def _lightgbm_forecast(values: np.ndarray, horizon: int, dates=None) -> np.ndarr
     return np.asarray(preds, dtype=float)
 
 
+def _model_parameter_candidates(
+    model_name: str,
+    seasonal_period: int,
+    frequency: str,
+    value_count: int,
+    values: np.ndarray,
+) -> list[dict]:
+    """按时间序列频率和样本量生成各模型的调参候选。"""
+    period = max(1, int(seasonal_period))
+    if model_name == "moving_average":
+        windows = {1, 2, 3, 5}
+        if period > 1:
+            windows.update({period, 2 * period})
+        if frequency == "D":
+            windows.add(14)
+        candidates = [
+            {"window": int(window), "seasonal": False}
+            for window in sorted(windows)
+        ]
+        if period > 1 and value_count >= 2 * period:
+            for window in (1, 2, 3, 4, 6):
+                candidates.append({"window": window, "seasonal": True})
+        return candidates
+
+    if model_name == "holt_winters":
+        trends = [None, "add"]
+        seasonals = [None, "add"]
+        if np.all(values > 0):
+            trends.append("mul")
+            seasonals.append("mul")
+        if value_count < 2 * period:
+            seasonals = [None]
+        candidates = []
+        for trend in trends:
+            for seasonal in seasonals:
+                damped_options = (False, True) if trend else (False,)
+                for damped_trend in damped_options:
+                    candidates.append(
+                        {
+                            "trend": trend,
+                            "seasonal": seasonal,
+                            "damped_trend": damped_trend,
+                        }
+                    )
+        return candidates
+
+    if model_name == "arima":
+        max_order = 2 if value_count >= 80 else 1
+        differencing_order = 0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                differencing_order = (
+                    0 if adfuller(values, autolag="AIC")[1] <= 0.05 else 1
+                )
+            except (ValueError, TypeError):
+                differencing_order = 1
+        orders = [
+            (p, differencing_order, q)
+            for p in range(max_order + 1)
+            for q in range(max_order + 1)
+        ]
+        seasonal_orders = [(0, 0, 0, 0)]
+        # Long seasonal periods greatly increase the SARIMA state dimension.
+        if 1 < period <= 12 and value_count >= 2 * period + 7:
+            seasonal_orders.extend(
+                [
+                    (0, 1, 1, period),
+                    (1, 1, 0, period),
+                    (1, 1, 1, period),
+                ]
+            )
+        return [
+            {"order": list(order), "seasonal_order": list(seasonal_order)}
+            for order in orders
+            for seasonal_order in seasonal_orders
+        ]
+
+    if model_name == "lightgbm":
+        return [
+            {"n_estimators": trees, "learning_rate": rate, "num_leaves": leaves}
+            for trees, rate, leaves in LIGHTGBM_PARAM_CANDIDATES
+        ]
+
+    raise DemandForecastError(f"未知预测模型：{model_name}")
+
+
+def _parameter_label(model_name: str, params: dict, seasonal_period: int) -> str:
+    """把调参结果转换成前端可直接展示的简短文本。"""
+    if model_name == "moving_average":
+        mode = "同相位季节移动平均" if params.get("seasonal") else "简单移动平均"
+        return f"{mode}，窗口 {params.get('window')} 期"
+    if model_name == "holt_winters":
+        trend_labels = {None: "无", "add": "加法", "mul": "乘法"}
+        seasonal_labels = {None: "无", "add": "加法", "mul": "乘法"}
+        damped = "是" if params.get("damped_trend") else "否"
+        return (
+            f"趋势={trend_labels.get(params.get('trend'), params.get('trend'))}，"
+            f"季节={seasonal_labels.get(params.get('seasonal'), params.get('seasonal'))}，"
+            f"周期={seasonal_period}，阻尼={damped}"
+        )
+    if model_name == "arima":
+        order = tuple(params.get("order", (0, 0, 0)))
+        seasonal_order = tuple(params.get("seasonal_order", (0, 0, 0, 0)))
+        if any(seasonal_order):
+            return (
+                f"SARIMA{order} × {seasonal_order}"
+            )
+        return f"ARIMA{order}"
+    if model_name == "lightgbm":
+        return (
+            f"树={params.get('n_estimators')}，"
+            f"学习率={params.get('learning_rate')}，"
+            f"叶节点={params.get('num_leaves')}"
+        )
+    return str(params)
+
+
 def _fit_forecast(
     model_name: str,
     values: np.ndarray,
@@ -318,15 +537,30 @@ def _fit_forecast(
     seasonal_period: int = 7,
     ma_window: int | None = None,
     dates=None,
+    future_dates=None,
+    params: dict | None = None,
 ) -> np.ndarray:
+    params = params or {}
     if model_name == "moving_average":
-        return _moving_average_forecast(values, horizon, ma_window)
+        return _moving_average_forecast(
+            values,
+            horizon,
+            params.get("window", ma_window),
+            seasonal_period,
+            bool(params.get("seasonal", False)),
+        )
     if model_name == "holt_winters":
-        return _holt_winters_forecast(values, horizon, seasonal_period)
+        return _holt_winters_forecast(values, horizon, seasonal_period, params)
     if model_name == "arima":
-        return _arima_forecast(values, horizon)
+        return _arima_forecast(values, horizon, params)
     if model_name == "lightgbm":
-        return _lightgbm_forecast(values, horizon, dates)
+        return _lightgbm_forecast(
+            values,
+            horizon,
+            dates,
+            params,
+            future_dates=future_dates,
+        )
     raise DemandForecastError(f"未知预测模型：{model_name}")
 
 
@@ -345,6 +579,116 @@ def _metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
         "rmse": round(rmse, 4),
         "mape": round(mape, 4),
     }
+
+
+def _tune_model(
+    model_name: str,
+    starts: list[int],
+    values: np.ndarray,
+    period: int,
+    frequency: str,
+    horizon: int,
+    predict,
+) -> tuple[dict, dict]:
+    train = values[:starts[0]]
+    candidates = _model_parameter_candidates(model_name, period, frequency, len(train), train)
+    actual = values[starts[0]:starts[-1] + horizon]
+    best_params = best_metrics = None
+    last_error = None
+    for params in candidates:
+        try:
+            predicted = np.concatenate([predict(start, params) for start in starts])
+        except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+            last_error = exc
+            continue
+        score = _metrics(actual, predicted)
+        if best_metrics is None or _rank(score) < _rank(best_metrics):
+            best_params, best_metrics = params, score
+    if best_params is None:
+        raise DemandForecastError(str(last_error or "没有可用的候选参数"))
+    return best_params, best_metrics
+
+
+def _rank(metrics: dict) -> tuple[float, float]:
+    return metrics["rmse"], metrics["mape"]
+
+
+def _evaluate_model(
+    model_name: str,
+    values: np.ndarray,
+    dates: pd.DatetimeIndex,
+    horizon: int,
+    frequency: str,
+    period: int,
+    ma_window: int,
+) -> dict:
+    starts = list(range(len(values) - 2 * BACKTEST_FOLDS * horizon, len(values), horizon))
+    cache = {}
+
+    def predict(start, params):
+        key = start, tuple(
+            (name, tuple(value) if isinstance(value, list) else value)
+            for name, value in sorted(params.items())
+        )
+        if key not in cache:
+            stop = start + horizon
+            try:
+                cache[key] = _checked_prediction(
+                    model_name, values[:start], dates[:start], dates[start:stop],
+                    period, ma_window, params,
+                )
+            except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+                cache[key] = str(exc)
+        if isinstance(cache[key], str):
+            raise DemandForecastError(cache[key])
+        return cache[key]
+
+    score_starts = starts[BACKTEST_FOLDS:]
+    fold_metrics = []
+    predictions = []
+    for index, start in enumerate(score_starts):
+        # Tune only on three validation windows that end before this forecast begins.
+        params, _ = _tune_model(
+            model_name, starts[index:index + BACKTEST_FOLDS], values, period, frequency, horizon, predict,
+        )
+        stop = start + horizon
+        prediction = predict(start, params)
+        predictions.append(prediction)
+        fold_metrics.append({
+            "start": dates[start].date().isoformat(),
+            "end": dates[stop - 1].date().isoformat(),
+            "params": params,
+            **_metrics(values[start:stop], prediction),
+        })
+
+    # For future forecasts, every observed window is available for tuning.
+    params, tuning_metrics = _tune_model(
+        model_name, score_starts, values, period, frequency, horizon, predict,
+    )
+    return {
+        **_metrics(values[score_starts[0]:], np.concatenate(predictions)),
+        "params": params,
+        "param_label": _parameter_label(model_name, params, period),
+        "tuning_metrics": tuning_metrics,
+        "fold_metrics": fold_metrics,
+    }
+
+
+def _checked_prediction(
+    model_name: str,
+    values: np.ndarray,
+    dates: pd.DatetimeIndex,
+    target_dates: pd.DatetimeIndex,
+    period: int,
+    ma_window: int,
+    params: dict,
+) -> np.ndarray:
+    forecast = _fit_forecast(
+        model_name, values, len(target_dates), period, ma_window, dates, target_dates, params,
+    )
+    if len(forecast) != len(target_dates) or not np.all(np.isfinite(forecast)):
+        raise DemandForecastError("预测长度不符或包含非有限值")
+    return np.maximum(forecast, 0.0)
 
 
 def forecast_demand(
@@ -369,64 +713,39 @@ def forecast_demand(
         )
 
     values = frame["order_count"].to_numpy(dtype=float)
-    frequency, seasonal_period, ma_window = _infer_frequency(frame)
-    validation_horizon = min(max(horizon, 7), max(7, len(values) // 5))
-    train_values = values[:-validation_horizon]
-    actual_values = values[-validation_horizon:]
-    # LightGBM 的日历特征（周几/月份/年内第几天）必须用真实日期，
-    # 否则会退化成从 2000-01-01 起的假日期，周频/月频数据全部错位。
-    all_dates = pd.DatetimeIndex(frame["date"])
-    train_dates = all_dates[:-validation_horizon]
-    if len(train_values) < 20:
-        raise DemandForecastError("回测训练数据不足，请增加历史数据量。")
+    dates = pd.DatetimeIndex(frame["date"])
+    validation_horizon = min(horizon, (len(values) - MIN_TRAIN_POINTS) // (2 * BACKTEST_FOLDS))
+    first_train_count = len(values) - 2 * BACKTEST_FOLDS * validation_horizon
+    frequency, seasonal_period, ma_window = _infer_frequency(frame.iloc[:first_train_count])
+    date_freq = "7D" if frequency == "W" else frequency
+    next_date = dates[-1] + pd.tseries.frequencies.to_offset(date_freq)
+    future_dates = pd.date_range(start=next_date, periods=horizon, freq=date_freq)
 
     candidates = {}
     for candidate in candidate_models:
         try:
-            predicted = _fit_forecast(
-                candidate, train_values, validation_horizon,
-                seasonal_period, ma_window, dates=train_dates,
+            candidates[candidate] = _evaluate_model(
+                candidate, values, dates, validation_horizon, frequency, seasonal_period, ma_window,
             )
-            if len(predicted) != validation_horizon or not np.all(np.isfinite(predicted)):
-                raise ValueError("forecast contains invalid values")
-            candidates[candidate] = _metrics(actual_values, predicted)
-        except Exception as exc:
-            candidates[candidate] = {
-                "mae": None,
-                "rmse": None,
-                "mape": None,
-                "error": str(exc),
-            }
+        except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+            candidates[candidate] = {"mae": None, "rmse": None, "mape": None, "error": str(exc)}
 
-    valid_candidates = {
-        name: metrics
-        for name, metrics in candidates.items()
-        if metrics["rmse"] is not None
-    }
-    if not valid_candidates:
-        raise DemandForecastError("候选模型全部训练失败，请更换历史数据。")
-
-    selected_model = min(
-        valid_candidates,
-        key=lambda name: (
-            valid_candidates[name]["rmse"],
-            valid_candidates[name]["mape"],
-        ),
+    ranked = sorted(
+        (name for name, metrics in candidates.items() if metrics["rmse"] is not None),
+        key=lambda name: _rank(candidates[name]),
     )
-    future_values = _fit_forecast(
-        selected_model, values, horizon, seasonal_period, ma_window, dates=all_dates
-    )
-    future_values = np.maximum(future_values, 0.0)
-
-    last_date = frame["date"].iloc[-1]
-    # 周频的 "W" 锚定在周日，直接用它生成会把未来日期挪到周日（和原始星期几不一致），
-    # 这里改成「距上一期 7 天」，保持序列自身的周期位置。
-    date_freq = "7D" if frequency == "W" else frequency
-    future_dates = pd.date_range(
-        start=last_date,
-        periods=horizon + 1,
-        freq=date_freq,
-    )[1:]
+    for selected_model in ranked:
+        selected_params = candidates[selected_model]["params"]
+        try:
+            future_values = _checked_prediction(
+                selected_model, values, dates, future_dates, seasonal_period, ma_window, selected_params,
+            )
+            break
+        except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+            candidates[selected_model]["error"] = str(exc)
+    else:
+        detail = candidates[model].get("error") if model != "auto" else None
+        raise DemandForecastError(detail or "候选模型均无法完成回测和预测，请更换历史数据。")
 
     history_payload = [
         {
@@ -442,7 +761,7 @@ def forecast_demand(
         }
         for index in range(horizon)
     ]
-    selected_metrics = valid_candidates[selected_model]
+    selected_metrics = candidates[selected_model]
 
     return {
         "selected_model": selected_model,
@@ -455,6 +774,15 @@ def forecast_demand(
         "ma_window": ma_window,
         "predicted_total": round(float(np.sum(future_values)), 2),
         "metrics": selected_metrics,
+        "selected_params": selected_params,
+        "tuning": {
+            "strategy": "nested_rolling_origin",
+            "folds": BACKTEST_FOLDS,
+            "validation_horizon": validation_horizon,
+            "selection_metric": "rmse",
+            "evaluation_start": dates[-BACKTEST_FOLDS * validation_horizon].date().isoformat(),
+            "evaluation_end": dates[-1].date().isoformat(),
+        },
         "candidate_metrics": candidates,
         "history": history_payload,
         "forecast": forecast_payload,

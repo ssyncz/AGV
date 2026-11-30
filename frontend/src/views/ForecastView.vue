@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
@@ -7,15 +7,16 @@ import ScheduleGantt from '../components/ScheduleGantt.vue'
 const emit = defineEmits(['notify', 'refresh'])
 
 const MODEL_LABELS = {
-  auto: '自动选择',
+  auto: '按数据集回测选型',
   moving_average: '移动平均',
   holt_winters: 'Holt-Winters',
-  arima: 'ARIMA',
+  arima: 'ARIMA/SARIMA',
   lightgbm: 'LightGBM（日历+滞后）',
 }
 
 const subTab = ref('predict')
 const sourceKind = ref('dataset')
+const seriesName = ref('synthetic')
 const model = ref('auto')
 const horizon = ref(14)
 const file = ref(null)
@@ -68,6 +69,20 @@ const scheduleRun = computed(() => scheduleResult.value?.run || {})
 const scheduleEvaluation = computed(() => scheduleResult.value?.evaluation || {})
 
 const selectedMetrics = computed(() => result.value?.metrics || {})
+const availableSeries = computed(() => overview.value.available_series || [
+  { name: 'synthetic', label: '内置合成订单' },
+])
+const selectedSeries = computed(() => availableSeries.value.find((item) => item.name === seriesName.value))
+const resultUnit = computed(() =>
+  availableSeries.value.find((item) => item.name === result.value?.series_name)?.unit || '',
+)
+
+watch([sourceKind, seriesName], () => {
+  model.value = 'auto'
+  result.value = null
+  error.value = ''
+})
+
 const candidates = computed(() => {
   const metrics = result.value?.candidate_metrics || {}
   return Object.entries(metrics).map(([key, value]) => ({
@@ -263,7 +278,7 @@ async function runForecast() {
       payload.append('horizon', String(horizon.value))
       payload.append('model', model.value)
     } else {
-      payload = { horizon: Number(horizon.value), model: model.value }
+      payload = { series: seriesName.value, horizon: Number(horizon.value), model: model.value }
     }
     result.value = await api.forecastPredict(payload)
     planResult.value = null
@@ -386,7 +401,7 @@ onUnmounted(() => {
         <div class="mini-stat panel"><span>累计预测</span><strong>{{ overview.total || 0 }}</strong></div>
         <div class="mini-stat panel"><span>平均 MAPE</span><strong>{{ overview.average_mape || 0 }}%</strong></div>
         <div class="mini-stat panel"><span>历史预测总量</span><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></div>
-        <div class="mini-stat panel"><span>候选模型</span><strong>3</strong></div>
+        <div class="mini-stat panel"><span>候选模型</span><strong>{{ Object.keys(MODEL_LABELS).length - 1 }}</strong></div>
       </div>
 
       <div v-if="subTab === 'predict'" class="grid forecast-grid mt-16">
@@ -396,36 +411,46 @@ onUnmounted(() => {
             <div class="form-grid">
               <div class="field">
                 <label>数据来源</label>
-                <select v-model="sourceKind" class="select">
-                  <option value="dataset">内置订单样例</option>
+                <select v-model="sourceKind" class="select" :disabled="running">
+                  <option value="dataset">内置数据集</option>
                   <option value="upload">上传 CSV</option>
+                </select>
+              </div>
+              <div v-if="sourceKind === 'dataset'" class="field">
+                <label>订单数据集</label>
+                <select v-model="seriesName" class="select" :disabled="running">
+                  <option v-for="item in availableSeries" :key="item.name" :value="item.name">
+                    {{ item.label || item.name }}{{ item.points ? `（${item.points} 期）` : '' }}
+                  </option>
                 </select>
               </div>
               <div class="field">
                 <label>预测算法</label>
-                <select v-model="model" class="select">
-                  <option value="auto">自动选择最优模型</option>
-                  <option value="lightgbm">LightGBM（日历+滞后，综合最优）</option>
-                  <option value="holt_winters">Holt-Winters（对照/季节外推）</option>
+                <select v-model="model" class="select" :disabled="running">
+                  <option v-for="(label, key) in MODEL_LABELS" :key="key" :value="key">{{ label }}</option>
                 </select>
               </div>
               <div class="field">
                 <label>预测期数</label>
-                <input v-model.number="horizon" class="input" type="number" min="1" max="120" />
+                <input v-model.number="horizon" class="input" type="number" min="1" max="120" :disabled="running" />
               </div>
               <div v-if="sourceKind === 'upload'" class="field full">
                 <label>订单 CSV</label>
-                <input class="input" type="file" accept=".csv,text/csv" @change="onFileChange" />
+                <input class="input" type="file" accept=".csv,text/csv" :disabled="running" @change="onFileChange" />
               </div>
             </div>
 
-            <div class="notice mt-12">
+            <div v-if="sourceKind === 'upload'" class="notice mt-12">
               必需列：<span class="mono">date + order_count</span>（或 date + sales，多序列自动汇总）
             </div>
+            <div v-else-if="selectedSeries?.source" class="notice mt-12">{{ selectedSeries.source }}</div>
             <div class="toolbar-row mt-16">
               <button class="btn btn-primary" :disabled="running" @click="runForecast">
                 {{ running ? '正在预测...' : '开始预测' }}
               </button>
+              <span v-if="running && model === 'auto' && sourceKind === 'dataset' && selectedSeries?.points > 1000" role="status" class="muted small">
+                正在逐模型回测，长序列可能需要几分钟。
+              </span>
             </div>
             <div v-if="error" class="notice warning mt-12">{{ error }}</div>
           </div>
@@ -442,7 +467,7 @@ onUnmounted(() => {
             </div>
             <div v-if="result" class="grid metric-grid">
               <div class="optimization-metric"><span>预测模型</span><strong>{{ result.selected_model_label }}</strong></div>
-              <div class="optimization-metric"><span>预测总量</span><strong>{{ Math.round(result.predicted_total) }}</strong></div>
+              <div class="optimization-metric"><span>预测总量{{ resultUnit ? `（${resultUnit}）` : '' }}</span><strong>{{ Math.round(result.predicted_total) }}</strong></div>
               <div class="optimization-metric"><span>MAE</span><strong>{{ selectedMetrics.mae }}</strong></div>
               <div class="optimization-metric"><span>RMSE</span><strong>{{ selectedMetrics.rmse }}</strong></div>
               <div class="optimization-metric"><span>MAPE</span><strong>{{ selectedMetrics.mape }}%</strong></div>
@@ -472,17 +497,24 @@ onUnmounted(() => {
               </div>
 
               <div class="table-wrap mt-16">
+                <p v-if="result.tuning" class="muted small">
+                  {{ result.tuning.folds }} 个评分窗口，每窗 {{ result.tuning.validation_horizon }} 期。
+                  各折只用评分窗口之前的数据调参。表中参数用于预测未来。
+                </p>
                 <table>
-                  <thead><tr><th>模型</th><th>MAE</th><th>RMSE</th><th>MAPE</th><th>状态</th></tr></thead>
+                  <thead><tr><th>模型</th><th>评分 MAE</th><th>评分 RMSE</th><th>评分 MAPE</th><th>预测参数</th><th>状态</th></tr></thead>
                   <tbody>
                     <tr v-for="item in candidates" :key="item.key">
                       <td class="cell-main">{{ item.label }}</td>
                       <td>{{ item.mae ?? '--' }}</td>
                       <td>{{ item.rmse ?? '--' }}</td>
                       <td>{{ item.mape != null ? `${item.mape}%` : '--' }}</td>
+                      <td>{{ item.param_label || '—' }}</td>
                       <td>
-                        <span v-if="item.key === result.selected_model" class="badge badge-completed">已采用</span>
-                        <span v-else-if="item.error" class="badge badge-failed">失败</span>
+                        <span v-if="item.key === result.selected_model" class="badge badge-completed">
+                          {{ result.model_requested === 'auto' ? '数据集默认' : '已采用' }}
+                        </span>
+                        <span v-else-if="item.error" class="badge badge-failed" :title="item.error">不可用</span>
                         <span v-else class="tag">对比模型</span>
                       </td>
                     </tr>
