@@ -26,13 +26,15 @@ WEIGHT_CANDIDATES = (
 
 DEEPCRACK_DEFAULTS = {
     "algorithm": "deepcrack",
-    "threshold": 0.35,
+    # 阈值 0.84：mt 157 张（57 裂纹 + 100 正常）实测的平台区中心。
+    # 0.82~0.86 这一段 F1 都在 0.92~0.92 之间、正常图误报 6%~7%，不是刀尖上的值。
+    # 见 agv_fix/视觉阈值评估报告.md。
+    "threshold": 0.84,
     "min_area": 8,
-    # min_coverage 从 0.0002 提到 0.01：原来"任意 8 像素小斑点"就判裂纹，
-    # 在 mt 157 张上正常图误报率高达 95%。按 agv_fix/bench_deepcrack_2d.py 的
-    # 二维扫参，0.35 + 0.01 把 F1 从 0.545 提到约 0.575、误报率从 95% 降到 78%。
-    # 注意：DeepCrack 在本域仍不可用于生产判定，默认算法请用 Frangi。
-    "min_coverage": 0.01,
+    # min_coverage 保持 0.0002：配合上面这份权重时，提到 0.01 反而把召回压到 0.25、
+    # F1 掉到 0.38。它只在使用 2026-11-23 那份额外权重（deepcrack_retrain_20261123.pth）
+    # 时才需要放大，那份权重在本域已不可用。
+    "min_coverage": 0.0002,
     "max_side": 512,
     "device": "cpu",
 }
@@ -237,7 +239,7 @@ def annotate_crack_supervised(image, analysis: dict):
     return canvas
 
 
-def segment_crack(image, device: str = "cpu", threshold: float = 0.35) -> dict:
+def segment_crack(image, device: str = "cpu", threshold: float = 0.84) -> dict:
     """对单张图做裂纹分割，返回概率图统计 + 掩膜 + 判定。"""
     import numpy as np
 

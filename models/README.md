@@ -33,3 +33,18 @@ python scripts/train_neu_detection.py --data runs/neu_yolo/data.yaml --epochs 60
 | `runs/` 下的训练产物、`datasets/` 下的数据集 | 体积大，可由脚本重建 |
 
 DeepCrack 缺失时视觉页面会给出提示，并自动回退到 Frangi 算法，不影响演示。
+
+### DeepCrack 权重版本（重要）
+
+`runs/deepcrack/` 下有两份权重，**在磁瓦域（mt 157 张）表现差别极大**，不要随手覆盖：
+
+| 文件 | 训练时间 | mt 域 F1（阈值 0.84） | 用途 |
+|---|---|---|---|
+| `deepcrack.pth` = `deepcrack_orig.pth` | 2026-10-20 混合域 | **0.9244**（误报 7%） | **当前在用，唯一可用版本** |
+| `deepcrack_retrain_20261123.pth` | 2026-11-23 重训 | 任何阈值 ≤ 0.58（误报 ≥ 75%） | 仅留档，本域不可用 |
+
+11-23 那份的输出被压到 0.55 附近，裂纹图与正常图的 max_prob 差值只有 0.03（10-20 那份是 0.55），
+两类几乎完全重叠，因此阈值怎么调都是「要么全报、要么全不报」。
+详细评估见 `default-workspace/agv_fix/视觉阈值评估报告.md`。
+
+新增权重时请：①每次训练写日志 ②新权重另起文件名、不要覆盖 ③在同一批 mt 图上记录 F1 与误报率。

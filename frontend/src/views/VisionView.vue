@@ -39,7 +39,7 @@ const error = ref('')
 const result = ref(null)
 
 const crackAlgorithm = ref('frangi')
-const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.35, min_area: 8, min_coverage: 0.01, max_side: 512 })
+const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.84, min_area: 8, min_coverage: 0.0002, max_side: 512 })
 const frangiParams = ref({
   algorithm: 'frangi',
   // mt 157 张实测（agv_fix/视觉阈值评估报告.md）：
