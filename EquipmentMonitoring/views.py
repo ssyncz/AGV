@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 
@@ -208,6 +208,13 @@ class EquipmentDiagnoseView(APIView):
                 worn_threshold = float(request.data.get("worn_threshold") or 0.6)
             except (TypeError, ValueError):
                 worn_threshold = 0.6
+            # 异常告警阈值：显式传入则覆盖验证集调优值
+            try:
+                alert_threshold = float(request.data["alert_threshold"])
+                if not 0.0 < alert_threshold < 1.0:
+                    alert_threshold = None
+            except (KeyError, TypeError, ValueError):
+                alert_threshold = None
             result = diagnose_equipment(
                 records,
                 equipment_code=equipment_code,
@@ -215,6 +222,7 @@ class EquipmentDiagnoseView(APIView):
                 model_type=model_type,
                 use_smote=use_smote,
                 worn_threshold=worn_threshold,
+                alert_threshold=alert_threshold,
             )
         except EquipmentMonitoringError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

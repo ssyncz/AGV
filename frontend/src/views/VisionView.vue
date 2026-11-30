@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
@@ -39,9 +39,12 @@ const error = ref('')
 const result = ref(null)
 
 const crackAlgorithm = ref('frangi')
-const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.72, min_area: 8, min_coverage: 0.0002, max_side: 512 })
+const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.84, min_area: 8, min_coverage: 0.0002, max_side: 512 })
 const frangiParams = ref({
   algorithm: 'frangi',
+  // mt 157 张实测（agv_fix/视觉阈值评估报告.md）：
+  //   0.54/0.55 → F1 0.8235、正常图误报 13%
+  //   0.354/0.355 → F1 0.6257、正常图误报 66%（回归，已回退）
   score_threshold: 0.54,
   vessel_threshold: 0.55,
   min_aspect: 2.5,
