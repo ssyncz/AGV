@@ -14,6 +14,7 @@ from .serializers import DemandForecastRunSerializer
 from .services import (
     ALL_MODELS,
     MODEL_LABELS,
+    SYNTHETIC_SERIES,
     DemandForecastError,
     available_series,
     forecast_demand,
@@ -22,7 +23,7 @@ from .services import (
 )
 
 
-def _history_from_request(request) -> tuple[list[dict], str]:
+def _history_from_request(request) -> tuple[list[dict], str, str | None]:
     upload = request.FILES.get("file") or request.FILES.get("csv")
     if upload is not None:
         frame = None
@@ -36,7 +37,7 @@ def _history_from_request(request) -> tuple[list[dict], str]:
                 last_exc = exc
         if frame is None:
             raise DemandForecastError(f"CSV 读取失败：{last_exc}")
-        return frame.to_dict(orient="records"), DemandForecastRun.Source.UPLOAD
+        return frame.to_dict(orient="records"), DemandForecastRun.Source.UPLOAD, None
 
     raw_history = request.data.get("history")
     if raw_history is not None:
@@ -47,15 +48,14 @@ def _history_from_request(request) -> tuple[list[dict], str]:
                 raise DemandForecastError("history 必须是 JSON 数组。") from exc
         if not isinstance(raw_history, list):
             raise DemandForecastError("history 必须是数组。")
-        return raw_history, DemandForecastRun.Source.MANUAL
+        return raw_history, DemandForecastRun.Source.MANUAL, None
 
     series_name = str(
         request.data.get("series") or request.query_params.get("series") or ""
-    ).strip()
-    if series_name:
-        return load_series(series_name), DemandForecastRun.Source.DATASET
-
-    return generate_order_series(), DemandForecastRun.Source.DATASET
+    ).strip() or SYNTHETIC_SERIES
+    if series_name.lower().endswith(".csv"):
+        series_name = series_name[:-4]
+    return load_series(series_name), DemandForecastRun.Source.DATASET, series_name
 
 
 class ForecastOverviewView(APIView):
@@ -87,7 +87,7 @@ class ForecastOverviewView(APIView):
 
 
 class ForecastSeriesView(APIView):
-    """列出 datasets/forecast 下可用的真实订单序列。"""
+    """列出内置合成序列和可用的订单 CSV。"""
 
     def get(self, request):
         return Response(
@@ -101,7 +101,7 @@ class ForecastSeriesView(APIView):
 class ForecastSampleView(APIView):
     def get(self, request):
         name = str(request.query_params.get("series") or "").strip()
-        if name:
+        if name and name != SYNTHETIC_SERIES:
             try:
                 series = load_series(name)
             except DemandForecastError as exc:
@@ -124,7 +124,7 @@ class ForecastSampleView(APIView):
         series = generate_order_series(days=days)
         return Response(
             {
-                "series_name": "synthetic",
+                "series_name": SYNTHETIC_SERIES,
                 "days": len(series),
                 "series": series,
                 "hint": "内置合成演示序列；可将该序列作为 history 字段提交到 /api/forecast/predict/。",
@@ -137,7 +137,7 @@ class ForecastPredictView(APIView):
 
     def post(self, request):
         try:
-            history, source = _history_from_request(request)
+            history, source, series_name = _history_from_request(request)
             horizon = int(request.data.get("horizon", 14))
             model = str(request.data.get("model") or "auto")
             result = forecast_demand(history, horizon=horizon, model=model)
@@ -163,7 +163,7 @@ class ForecastPredictView(APIView):
             forecast=result["forecast"],
             metrics=result["candidate_metrics"],
         )
-        return Response({"success": True, "record_id": record.id, **result})
+        return Response({"success": True, "record_id": record.id, "series_name": series_name, **result})
 
 
 class ForecastRunViewSet(

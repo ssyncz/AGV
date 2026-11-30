@@ -1,4 +1,4 @@
-"""把公开数据集转换成 AGV 项目可直接使用的格式（可复现，不依赖 Django）。
+"""把数据集转换成 AGV 项目可直接使用的格式（可复现，不依赖 Django）。
 
 在项目根目录执行：
 
@@ -10,6 +10,7 @@
 输出：
     datasets/equipment/ai4i_equipment.csv      设备监测（任务 6）：5 特征 + label(normal/worn/fault)
     datasets/forecast/online_retail_daily.csv  订单预测（任务 7）：date, order_count（真实交易按天聚合）
+    datasets/forecast/store_item_sales_daily.csv  门店商品销量（任务 7）：date, order_count（每日销售件数）
     datasets/m3/*.csv                          M3 制造业新订单/出货/库存（真实，横截面：仅最近 3 个月）
 
 字段映射、派生公式、许可与出处见 datasets/equipment/README.md、datasets/forecast/README.md、
@@ -259,10 +260,35 @@ def build_m3(zip_path: Path, out_dir: Path) -> list[Path]:
     return written
 
 
+def build_store_item_sales(csv_path: Path, out_dir: Path) -> Path:
+    """按日期汇总门店商品明细，供预测模块读取每日销售件数。"""
+    keys = ["date", "store", "item"]
+    rows = pd.read_csv(csv_path, usecols=[*keys, "sales"])
+    rows["date"] = pd.to_datetime(rows["date"], format="%Y-%m-%d", errors="raise")
+    sales = pd.to_numeric(rows["sales"], errors="raise")
+    if (
+        rows.empty
+        or rows[keys].isna().any().any()
+        or rows.duplicated(keys).any()
+        or not (sales.notna() & sales.ge(0) & sales.mod(1).eq(0)).all()
+    ):
+        raise ValueError("销售明细需要唯一的日期、门店、商品组合和非负整数销量")
+
+    daily = rows.assign(sales=sales.astype("int64")).groupby("date")["sales"].sum()
+    if len(daily) != (daily.index[-1] - daily.index[0]).days + 1:
+        raise ValueError("销售明细缺少完整日历日")
+
+    out = out_dir / "store_item_sales_daily.csv"
+    daily.to_csv(out, header=["order_count"], date_format="%Y-%m-%d", lineterminator="\n")
+    print(f"[门店商品销量] 写出 {out}，{len(daily)} 条日销量")
+    return out
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="把公开数据集转换成项目可用格式")
+    parser = argparse.ArgumentParser(description="把数据集转换成项目可用格式")
     parser.add_argument("--ai4i", help="ai4i+2020+*.zip 或 ai4i2020.csv 路径")
     parser.add_argument("--retail", help="online+retail.zip 或 Online Retail.xlsx 路径")
+    parser.add_argument("--store-item-sales", help="含 date、store、item、sales 的商品销售 CSV")
     parser.add_argument("--m3", help="数据.zip（Census M3 表格）路径")
     parser.add_argument("--out", default=str(DATASETS_DIR), help="输出目录（默认 datasets/）")
     args = parser.parse_args()
@@ -278,9 +304,11 @@ def main() -> None:
         build_ai4i(Path(args.ai4i), equipment_dir)
     if args.retail:
         build_online_retail(Path(args.retail), forecast_dir)
+    if args.store_item_sales:
+        build_store_item_sales(Path(args.store_item_sales), forecast_dir)
     if args.m3:
         build_m3(Path(args.m3), m3_dir)
-    if not any((args.ai4i, args.retail, args.m3)):
+    if not any((args.ai4i, args.retail, args.store_item_sales, args.m3)):
         parser.print_help()
 
 
