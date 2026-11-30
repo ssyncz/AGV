@@ -26,7 +26,7 @@ WEIGHT_CANDIDATES = (
 
 DEEPCRACK_DEFAULTS = {
     "algorithm": "deepcrack",
-    "threshold": 0.72,
+    "threshold": 0.35,
     "min_area": 8,
     "min_coverage": 0.0002,
     "max_side": 512,
@@ -233,7 +233,7 @@ def annotate_crack_supervised(image, analysis: dict):
     return canvas
 
 
-def segment_crack(image, device: str = "cpu", threshold: float = 0.72) -> dict:
+def segment_crack(image, device: str = "cpu", threshold: float = 0.35) -> dict:
     """对单张图做裂纹分割，返回概率图统计 + 掩膜 + 判定。"""
     import numpy as np
 

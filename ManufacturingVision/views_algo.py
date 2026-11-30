@@ -160,7 +160,7 @@ class DeepCrackSegmentView(APIView):
         try:
             result = segment_crack(tmp_path,
                                    device=request.data.get("device") or "cpu",
-                                   threshold=float(request.data.get("threshold") or 0.5))
+                                   threshold=float(request.data.get("threshold") or 0.35))
             result.pop("mask_png_bytes", None)      # 二进制不进 JSON
         except RuntimeError as exc:
             return Response({"detail": str(exc), **deepcrack_status()},
