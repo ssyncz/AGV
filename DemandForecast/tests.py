@@ -1,9 +1,32 @@
+from unittest.mock import patch
+
+import numpy as np
 import pandas as pd
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from .models import DemandForecastRun
-from .services import forecast_demand, generate_order_series
+from .services import _evaluate_model, forecast_demand, generate_order_series
+
+
+class RollingBacktestTests(SimpleTestCase):
+    def test_scoring_windows_do_not_choose_their_own_parameters(self):
+        values = np.array([1.0] * 24 + [10.0] * 6)
+        dates = pd.date_range("2025-01-01", periods=len(values), freq="D")
+
+        def constant_forecast(_model, _values, _dates, target_dates, _period, _window, params):
+            return np.full(len(target_dates), params["window"])
+
+        with (
+            patch("DemandForecast.services._model_parameter_candidates",
+                  return_value=[{"window": 1}, {"window": 10}]),
+            patch("DemandForecast.services._checked_prediction", side_effect=constant_forecast),
+        ):
+            result = _evaluate_model("moving_average", values, dates, 2, "D", 7, 7)
+
+        self.assertEqual([fold["params"]["window"] for fold in result["fold_metrics"]], [1, 1, 10])
+        self.assertEqual(result["params"], {"window": 10})
+        self.assertAlmostEqual(result["rmse"], 7.3485)
 
 
 class ForecastServiceTests(TestCase):
@@ -23,6 +46,10 @@ class ForecastServiceTests(TestCase):
         result = forecast_demand(generate_order_series(days=120), horizon=7, model="auto")
         self.assertIn(result["selected_model"], {"moving_average", "holt_winters", "arima"})
         self.assertTrue(result["candidate_metrics"])
+        self.assertEqual(result["tuning"]["strategy"], "nested_rolling_origin")
+        winning_metrics = result["candidate_metrics"][result["selected_model"]]
+        self.assertEqual(len(winning_metrics["fold_metrics"]), 3)
+        self.assertEqual(winning_metrics["params"], result["selected_params"])
 
 
 class ForecastApiTests(TestCase):
@@ -45,6 +72,7 @@ class ForecastApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["success"])
         self.assertEqual(response.data["horizon"], 7)
+        self.assertEqual(response.data["series_name"], "synthetic")
         self.assertEqual(len(response.data["forecast"]), 7)
         self.assertTrue(DemandForecastRun.objects.filter(id=response.data["record_id"]).exists())
 
@@ -82,7 +110,11 @@ class ForecastDatasetApiTests(TestCase):
         listing = self.client.get("/api/forecast/series/", **self.host)
         self.assertEqual(listing.status_code, 200)
         names = [item["name"] for item in listing.data["series"]]
+        self.assertIn("synthetic", names)
         self.assertIn("online_retail_daily", names)
+        sales = next(item for item in listing.data["series"] if item["name"] == "store_item_sales_daily")
+        self.assertEqual(sales["points"], 1826)
+        self.assertEqual(sales["unit"], "件")
 
         sample = self.client.get(
             "/api/forecast/sample/?series=online_retail_daily", **self.host
@@ -116,8 +148,24 @@ class ForecastDatasetApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["frequency"], "D")
+        self.assertEqual(response.data["series_name"], "online_retail_daily")
         self.assertEqual(response.data["history_count"], 374)
         self.assertEqual(len(response.data["forecast"]), 7)
+
+    def test_predict_with_store_item_sales(self):
+        response = self.client.post(
+            "/api/forecast/predict/",
+            {"series": "store_item_sales_daily", "horizon": 14, "model": "moving_average"},
+            format="json",
+            **self.host,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["series_name"], "store_item_sales_daily")
+        history = response.data["history"]
+        self.assertEqual(len(history), 1826)
+        self.assertEqual(history[0], {"date": "2013-01-01", "order_count": 13696.0})
+        self.assertEqual(history[-1]["date"], "2017-12-31")
+        self.assertEqual(response.data["forecast"][0]["date"], "2018-01-01")
 
     def test_weekly_series_keeps_weekday(self):
         start = pd.Timestamp("2011-01-03")  # 周一

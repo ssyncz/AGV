@@ -11,16 +11,21 @@ CSV 或 JSON 序列必须包含：
 
 ## 预测模型
 
-1. 移动平均：适合作为稳定需求的基准模型。
-2. Holt-Winters：同时建模趋势和 7 天周期。
-3. ARIMA：对差分后的自相关结构进行建模。
-4. 自动模式：使用最后一段历史数据回测，以 RMSE、MAPE 作为选择依据，再使用完整历史数据预测未来。
+1. 移动平均比较普通窗口和同相位季节窗口。
+2. Holt-Winters 比较加法或乘法趋势、季节项和阻尼，平滑系数由 statsmodels 优化。
+3. ARIMA/SARIMA 在调参的首个训练前缀上用 ADF 判定差分阶数，再搜索非季节阶数和季节阶数。日频可搜索 7 日季节项，SARIMA 搜索的季节周期上限为 12 期。
+4. LightGBM 保留日历与滞后特征及递推方式，比较树数、学习率和叶节点数。
+
+自动模式按当前数据集和请求的预测期数选型。使用最后三个互不重叠的窗口评分，每个窗口的参数仅使用它之前的三个滚动窗口选择。候选模型比较合并评分窗口后的 RMSE，平分时比较 MAPE。评分完成后，用最近三个已观测窗口重新选择未来预测参数，并用完整历史拟合采用的模型。短历史会缩短评分窗口，接口返回实际的 `validation_horizon`。
+
+`candidate_metrics` 包含各模型的评分指标、每折实际使用的参数与指标（`fold_metrics`），以及用于预测未来的参数（`params`、`param_label`）。`selected_params` 是实际采用模型的未来预测参数。
 
 ## 接口
 
 | 方法 | 地址 | 说明 |
 | --- | --- | --- |
 | GET | `/api/forecast/overview/` | 预测统计与最近记录 |
+| GET | `/api/forecast/series/` | 列出可预测的数据集 |
 | GET | `/api/forecast/sample/` | 获取内置订单序列 |
 | POST | `/api/forecast/predict/` | 上传 CSV、提交序列或使用内置样例预测 |
 | GET | `/api/forecast/runs/` | 历史预测记录 |
@@ -59,30 +64,14 @@ POST /api/production-plans/generate/
 
 上传 CSV 时使用 multipart 字段 `file`，并同时提交 `horizon` 和 `model`。
 
-## 真实数据集（可选）
+## 数据集与 14 期预测基准
 
-`datasets/forecast/` 下可放入真实订单序列 CSV（字段 `date, order_count`），模块会自动识别：
+页面支持选择 Online Retail 真实日订单、门店商品日销量、内置合成订单或上传 CSV。`datasets/forecast/` 下至少含 30 条有效日期观测的订单 CSV 也会出现在数据集列表内。未指定输入时，API 使用内置合成订单。现有 `datasets/m3/` 是三个月横截面数据，无法构成满足历史要求的订单时间序列。
 
-- `online_retail_daily.csv`：UCI Online Retail 真实交易按天聚合的订单量（374 天，2010-12 ~ 2011-12）。
+| 数据集 | 移动平均 RMSE | Holt-Winters RMSE | ARIMA/SARIMA RMSE | LightGBM RMSE | 默认模型及未来预测参数 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Online Retail（374 天） | 29.975 | **21.449** | 24.894 | 26.906 | Holt-Winters，无趋势、加法季节、周期 7、无阻尼 |
+| 内置合成订单（240 天，种子 42） | 8.766 | 8.693 | 9.128 | **7.010** | LightGBM，700 棵树、学习率 0.04、31 叶 |
+| 门店商品日销量（1,826 天） | 5,259.881 | 2,672.863 | 2,856.416 | **759.746** | LightGBM，500 棵树、学习率 0.06、15 叶 |
 
-```json
-GET  /api/forecast/series/                              // 列出可用真实序列
-GET  /api/forecast/sample/?series=online_retail_daily    // 查看真实序列
-POST /api/forecast/predict/  {"series": "online_retail_daily", "horizon": 14, "model": "auto"}
-```
-
-不传 `series` 时仍使用内置合成序列，原有行为不变。
-
-**采样频率自适应**：预测前会根据相邻日期间隔自动推断频率与季节周期
-（日 → 周期 7、周 → 周期 52/4、月 → 周期 12），并据此选择移动平均窗口与 Holt-Winters 季节周期；
-返回值中新增 `frequency`、`seasonal_period`、`ma_window` 字段，便于核对。
-
-**实测对比（真实数据 vs 合成数据，horizon=14）**
-
-| 数据 | 移动平均 MAPE | Holt-Winters MAPE | ARIMA MAPE | auto 选中 |
-| --- | --- | --- | --- | --- |
-| 内置合成序列 | 约 5%~10% | 约 5%~10% | 约 5%~10% | 视数据而定 |
-| **Online Retail 真实日订单** | 35.30% | **24.32%** | 32.71% | **Holt-Winters** |
-
-> 真实数据误差明显高于合成数据属于正常现象；报告中应如实呈现，并说明可引入外生变量或换用 Prophet/LightGBM 进一步改进。
-> 详见 [`datasets/forecast/README.md`](../datasets/forecast/README.md)。
+默认模型随输入和预测期数重新计算。可向 `/api/forecast/predict/` 提交 `{"series": "online_retail_daily", "horizon": 14, "model": "auto"}` 复现 Online Retail 结果。合成序列使用 `"series": "synthetic"`，门店商品日销量使用 `"series": "store_item_sales_daily"`。各数据集的指标单位随目标量变化。逐模型指标见[数据集说明](../datasets/forecast/README.md)。
