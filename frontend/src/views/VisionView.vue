@@ -39,11 +39,11 @@ const error = ref('')
 const result = ref(null)
 
 const crackAlgorithm = ref('frangi')
-const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.72, min_area: 8, min_coverage: 0.0002, max_side: 512 })
+const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.35, min_area: 8, min_coverage: 0.0002, max_side: 512 })
 const frangiParams = ref({
   algorithm: 'frangi',
-  score_threshold: 0.54,
-  vessel_threshold: 0.55,
+  score_threshold: 0.354,
+  vessel_threshold: 0.355,
   min_aspect: 2.5,
   mask_threshold_ratio: 0.575,
   mask_close_kernel: 3,
