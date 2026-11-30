@@ -28,7 +28,11 @@ DEEPCRACK_DEFAULTS = {
     "algorithm": "deepcrack",
     "threshold": 0.35,
     "min_area": 8,
-    "min_coverage": 0.0002,
+    # min_coverage 从 0.0002 提到 0.01：原来"任意 8 像素小斑点"就判裂纹，
+    # 在 mt 157 张上正常图误报率高达 95%。按 agv_fix/bench_deepcrack_2d.py 的
+    # 二维扫参，0.35 + 0.01 把 F1 从 0.545 提到约 0.575、误报率从 95% 降到 78%。
+    # 注意：DeepCrack 在本域仍不可用于生产判定，默认算法请用 Frangi。
+    "min_coverage": 0.01,
     "max_side": 512,
     "device": "cpu",
 }
