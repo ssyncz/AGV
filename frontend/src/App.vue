@@ -51,15 +51,6 @@ const navigation = [
   { path: '/workbench', label: '工作台', icon: '◈' },
   { path: '/dashboard', label: '生产总览', icon: '⌂' },
   {
-    path: '/orders',
-    label: '客户订单',
-    icon: '▤',
-    tabs: [
-      { path: '/orders', label: '订单管理' },
-      { path: '/portal', label: '客户查询' },
-    ],
-  },
-  {
     path: '/forecast',
     label: '预测与计划',
     icon: '◒',
@@ -89,7 +80,7 @@ const navigation = [
       { path: '/vision', label: '物件质量检测' },
     ],
   },
-  { path: '/alerts', label: '异常中心', icon: '◉' },
+  { path: '/alerts', label: '告警中心', icon: '◉' },
   { path: '/master-data', label: '基础数据', icon: '▦' },
 ]
 
@@ -100,13 +91,13 @@ const ROUTE_EN = {
   dashboard: 'Production Overview',
   'work-orders': 'Work Orders',
   alerts: 'Alert Center',
-  dispatch: 'Dispatch Center',
+  dispatch: 'AGV Dispatch',
   tasks: 'Transport Tasks',
   map: 'Warehouse Map',
   plans: 'Production Plans',
   agvs: 'AGV Fleet',
   equipment: 'Equipment Health',
-  vision: 'Vision QC',
+  vision: 'Quality Inspection',
   forecast: 'Demand Forecast',
   'master-data': 'Master Data',
 }
@@ -217,21 +208,6 @@ onUnmounted(() => {
     </div>
 
     <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-      <!-- 背景装饰：多语种淡字 + 几何图案（纯装饰，不可选中、不挡交互） -->
-      <div class="decor-layer" aria-hidden="true">
-        <span class="decor-word w1">工单</span>
-        <span class="decor-word w2">DISPATCH</span>
-        <span class="decor-word w3">ТРАНСПОРТ</span>
-        <span class="decor-word w4">出荷</span>
-        <span class="decor-word w5">QUALITY</span>
-        <span class="decor-word w6">الشحن</span>
-        <span class="decor-word w7">Versand</span>
-        <span class="decor-ring"></span>
-        <span class="decor-cross">✛</span>
-        <span class="decor-dots"></span>
-        <span class="decor-chevron">»</span>
-      </div>
-
       <aside class="sidebar">
         <div class="brand">
           <img class="brand-logo" src="/logo-agv.svg" alt="AGV" />
@@ -283,7 +259,6 @@ onUnmounted(() => {
               </div>
               <div class="page-title-row">
                 <h1 class="page-title">{{ currentTitle }}</h1>
-                <span class="page-ghost" aria-hidden="true">{{ currentEn }}</span>
               </div>
             </div>
             <div class="top-actions">
