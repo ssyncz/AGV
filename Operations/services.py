@@ -640,23 +640,77 @@ def transition_work_order(
         elif action == "cancel":
             if work_order.status == WorkOrder.Status.COMPLETED:
                 raise OperationError("已完成工单不能取消。")
-            from SchedulingDecision.models import TransportTask
+            from SchedulingDecision.models import AGV, ProductionPlan, TransportTask
 
-            if work_order.transport_tasks.filter(
-                status__in=[
-                    TransportTask.Status.ASSIGNED,
-                    TransportTask.Status.IN_PROGRESS,
-                ]
-            ).exists():
-                raise OperationError("工单存在已分配或执行中的运输任务，不能取消。")
-            work_order.transport_tasks.filter(
-                status=TransportTask.Status.PENDING
-            ).update(status=TransportTask.Status.CANCELLED)
+            tasks = list(
+                work_order.transport_tasks.select_for_update().order_by("id")
+            )
+            unfinished_tasks = [
+                task
+                for task in tasks
+                if task.status
+                not in {TransportTask.Status.COMPLETED, TransportTask.Status.CANCELLED}
+            ]
+            agv_ids = {
+                task.assigned_agv_id for task in tasks if task.assigned_agv_id
+            }
+            for task in unfinished_tasks:
+                task.status = TransportTask.Status.CANCELLED
+                task.save(update_fields=["status", "updated_at"])
+                if task.order_id:
+                    from Orders.services import sync_order_status_from_task
+
+                    sync_order_status_from_task(
+                        task,
+                        description="工单已取消，订单及其运输任务已取消。",
+                    )
+                record_event(
+                    work_order=work_order,
+                    event_type="task.cancelled",
+                    summary=f"工单取消，运输任务 {task.task_no} 已自动取消",
+                    actor=actor,
+                    trace_id=trace_id,
+                    aggregate_type="transport_task",
+                    aggregate_id=task.id,
+                    payload={"task_no": task.task_no, "status": task.status},
+                )
+
+            for agv_id in agv_ids:
+                still_busy = TransportTask.objects.filter(
+                    assigned_agv_id=agv_id,
+                    status__in=[
+                        TransportTask.Status.ASSIGNED,
+                        TransportTask.Status.IN_PROGRESS,
+                    ],
+                ).exists()
+                if not still_busy:
+                    AGV.objects.filter(pk=agv_id).update(status=AGV.Status.IDLE)
+
+            plan_ids = {
+                task.production_plan_id
+                for task in tasks
+                if task.production_plan_id
+            }
+            plan_ids.update(
+                work_order.production_plans.exclude(
+                    status=ProductionPlan.Status.COMPLETED
+                ).values_list("id", flat=True)
+            )
+            if plan_ids:
+                ProductionPlan.objects.filter(pk__in=plan_ids).exclude(
+                    status=ProductionPlan.Status.COMPLETED
+                ).update(status=ProductionPlan.Status.CANCELLED)
+
             work_order.operation_steps.exclude(
                 status__in=[OperationStep.Status.COMPLETED, OperationStep.Status.CANCELLED]
             ).update(status=OperationStep.Status.CANCELLED)
             work_order.status = WorkOrder.Status.CANCELLED
-            event_type, summary = "work_order.cancelled", "工单已取消"
+            event_type = "work_order.cancelled"
+            summary = (
+                f"工单已取消，自动取消 {len(unfinished_tasks)} 个未完成任务"
+                if unfinished_tasks
+                else "工单已取消"
+            )
         else:
             raise OperationError(f"不支持的工单动作：{action}")
 

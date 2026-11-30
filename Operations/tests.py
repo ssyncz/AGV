@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 from DemandForecast.models import DemandForecastRun
 from EquipmentMonitoring.models import EquipmentDiagnosisRecord
 from ManufacturingVision.models import VisionRecord
-from SchedulingDecision.models import MapNode, ProductionPlan, TransportTask
+from SchedulingDecision.models import AGV, MapNode, ProductionPlan, TransportTask
 from SchedulingDecision.production import generate_production_plan
 
 from .models import (
@@ -22,6 +22,7 @@ from .models import (
 )
 from .services import (
     complete_operation_step,
+    create_default_operation_steps,
     create_work_order,
     ingest_execution_event,
     record_equipment_result,
@@ -84,6 +85,87 @@ class WorkOrderFlowTests(TestCase):
             OperationEvent.objects.filter(
                 work_order=self.work_order, event_type="quality.failed"
             ).exists()
+        )
+
+    def test_cancel_work_order_cascades_unfinished_tasks_and_releases_agvs(self):
+        create_default_operation_steps(self.work_order)
+        transition_work_order(self.work_order.id, "release")
+        pickup = MapNode.objects.create(
+            code="CANCEL-P", name="取消测试取货点", node_type=MapNode.NodeType.PICKUP, x=1, y=1
+        )
+        dropoff = MapNode.objects.create(
+            code="CANCEL-D", name="取消测试放货点", node_type=MapNode.NodeType.DROPOFF, x=2, y=2
+        )
+        agv = AGV.objects.create(
+            code="AGV-CANCEL",
+            name="取消测试 AGV",
+            current_node=pickup,
+            status=AGV.Status.BUSY,
+        )
+        forecast = DemandForecastRun.objects.create(
+            model_name=DemandForecastRun.ModelName.AUTO,
+            selected_model="moving_average",
+            horizon=1,
+            history_count=1,
+            predicted_total=1,
+            forecast=[{"date": timezone.localdate().isoformat(), "order_count": 1}],
+        )
+        plan = ProductionPlan.objects.create(
+            plan_no="CANCEL-PLAN",
+            name="取消联动计划",
+            forecast_run=forecast,
+            work_order=self.work_order,
+            status=ProductionPlan.Status.SCHEDULED,
+            planning_start=timezone.localdate(),
+            planning_end=timezone.localdate(),
+            task_count=3,
+        )
+        step = self.work_order.operation_steps.order_by("sequence_number").first()
+        task_statuses = [
+            TransportTask.Status.ASSIGNED,
+            TransportTask.Status.IN_PROGRESS,
+            TransportTask.Status.COMPLETED,
+        ]
+        tasks = []
+        for index, status in enumerate(task_statuses, start=1):
+            tasks.append(
+                TransportTask.objects.create(
+                    task_no=f"CANCEL-TASK-{index}",
+                    work_order=self.work_order,
+                    operation_step=step,
+                    production_plan=plan,
+                    pickup_node=pickup,
+                    dropoff_node=dropoff,
+                    cargo_name="测试物料",
+                    cargo_weight=1,
+                    status=status,
+                    assigned_agv=agv if status != TransportTask.Status.COMPLETED else None,
+                )
+            )
+
+        cancelled = transition_work_order(self.work_order.id, "cancel")
+
+        self.assertEqual(cancelled.status, WorkOrder.Status.CANCELLED)
+        tasks[0].refresh_from_db()
+        tasks[1].refresh_from_db()
+        tasks[2].refresh_from_db()
+        self.assertEqual(tasks[0].status, TransportTask.Status.CANCELLED)
+        self.assertEqual(tasks[1].status, TransportTask.Status.CANCELLED)
+        self.assertEqual(tasks[2].status, TransportTask.Status.COMPLETED)
+        agv.refresh_from_db()
+        self.assertEqual(agv.status, AGV.Status.IDLE)
+        plan.refresh_from_db()
+        self.assertEqual(plan.status, ProductionPlan.Status.CANCELLED)
+        self.assertFalse(
+            self.work_order.operation_steps.exclude(
+                status__in=[OperationStep.Status.COMPLETED, OperationStep.Status.CANCELLED]
+            ).exists()
+        )
+        self.assertEqual(
+            OperationEvent.objects.filter(
+                work_order=self.work_order, event_type="task.cancelled"
+            ).count(),
+            2,
         )
 
     def test_equipment_fault_blocks_work_order(self):
