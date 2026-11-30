@@ -52,9 +52,6 @@ const promos = [
     <section class="hero">
       <div class="glow glow-a"></div>
       <div class="glow glow-b"></div>
-      <!-- 背景装饰：一枚极大的浅色词 + 一列竖排等宽标签 -->
-      <span class="hero-bgword" aria-hidden="true">WORKBENCH</span>
-      <span class="hero-ring" aria-hidden="true"></span>
 
       <div class="hero-main">
         <div class="brand">
@@ -67,7 +64,6 @@ const promos = [
 
         <div class="hero-title-row">
           <h1 class="hero-title">今天要处理什么？</h1>
-          <span class="hero-ghost" aria-hidden="true">WHAT'S ON TODAY</span>
         </div>
 
         <div class="search-box">
@@ -173,6 +169,46 @@ const promos = [
 .glow { position: absolute; border-radius: 50%; filter: blur(46px); pointer-events: none; }
 .glow-a { width: 280px; height: 280px; right: -70px; top: -110px; background: rgba(47,214,195,.30); }
 .glow-b { width: 240px; height: 240px; left: 26%; bottom: -130px; background: rgba(185,226,106,.22); }
+
+html[data-theme="light"] .hero {
+  color: #163b32;
+  background:
+    radial-gradient(760px 320px at 4% -18%, rgba(47, 184, 160, 0.22), transparent 62%),
+    radial-gradient(720px 300px at 96% -6%, rgba(84, 147, 220, 0.16), transparent 62%),
+    linear-gradient(135deg, #f4fbf8 0%, #e1f2ed 48%, #d4e9e3 100%);
+  border-color: rgba(28, 84, 72, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 18px 38px rgba(48, 66, 44, 0.14);
+}
+html[data-theme="light"] .hero::after {
+  background: radial-gradient(circle at 50% 0%, rgba(47, 184, 160, 0.1), transparent 62%);
+}
+html[data-theme="light"] .glow-a { background: rgba(47, 184, 160, 0.16); }
+html[data-theme="light"] .glow-b { background: rgba(116, 169, 255, 0.12); }
+html[data-theme="light"] .hero .brand-eyebrow { color: #0b6b4f; }
+html[data-theme="light"] .hero .brand-name { color: #173c32; }
+html[data-theme="light"] .hero-title { color: #14271c; }
+html[data-theme="light"] .search-box {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(20, 52, 34, 0.16);
+  box-shadow: inset 0 1px 2px rgba(48, 66, 44, 0.06), 0 8px 20px rgba(48, 66, 44, 0.08);
+}
+html[data-theme="light"] .search-icon { color: #0b7f6d; }
+html[data-theme="light"] .search-box input { color: #14271c; }
+html[data-theme="light"] .search-box input::placeholder { color: #789184; }
+html[data-theme="light"] .hot-label { color: #5d7767; }
+html[data-theme="light"] .hot-chip {
+  border-color: rgba(20, 52, 34, 0.14);
+  color: #315446;
+  background: rgba(255, 255, 255, 0.58);
+}
+html[data-theme="light"] .tile {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(20, 52, 34, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 8px 20px rgba(48, 66, 44, 0.08);
+}
+html[data-theme="light"] .tile-label,
+html[data-theme="light"] .tile small { color: #607c70; }
+html[data-theme="light"] .tile strong { color: #173c32; }
 
 /* ---------- 主视觉里的背景排版装饰 ---------- */
 .hero-bgword {

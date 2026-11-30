@@ -394,7 +394,10 @@ onMounted(async () => {
             </section>
 
             <section class="subpanel task-create-subpanel">
-              <div class="subpanel-title">新增运输任务</div>
+              <div class="task-create-head">
+                <div class="subpanel-title">新增运输任务</div>
+                <RouterLink class="task-queue-link" to="/dispatch">前往调度中心 →</RouterLink>
+              </div>
               <div class="form-grid single mt-12">
                 <div class="field"><label>取货点</label><select v-model="taskForm.pickup_node_id" class="select"><option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
                 <div class="field"><label>放货点</label><select v-model="taskForm.dropoff_node_id" class="select"><option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
@@ -402,7 +405,6 @@ onMounted(async () => {
                 <div class="field"><label>重量 (kg)</label><input v-model.number="taskForm.cargo_weight" class="input" type="number" min="0.1" step="0.1" /></div>
               </div>
               <button class="btn btn-primary btn-block mt-12" :disabled="busy === 'task'" @click="addTask">{{ busy === 'task' ? '正在创建...' : '加入运输队列' }}</button>
-              <RouterLink class="btn btn-block mt-8" to="/dispatch">前往调度中心</RouterLink>
             </section>
           </div>
 
@@ -504,6 +506,27 @@ onMounted(async () => {
 .timeline-panel { display: flex; flex-direction: column; overflow: hidden; }
 .timeline-panel .event-timeline { flex: 1; min-height: 0; overflow-y: auto; padding-right: 7px; }
 .task-create-subpanel { overflow-y: auto; }
+.task-create-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.task-queue-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text-soft);
+  background: var(--fill-2);
+  font-size: 10px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.task-queue-link:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-tint-weak);
+  color: var(--nav-active-fg);
+}
 .event-row { position: relative; display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 0 0 14px; }
 .event-row::before { content: ""; position: absolute; top: 8px; bottom: 0; left: 4px; width: 1px; background: var(--line); }
 .event-row:last-child::before { display: none; }
@@ -539,5 +562,9 @@ onMounted(async () => {
 .schedule-run-summary-metrics strong { color: var(--text); font-size: 12px; }
 @media (max-width: 1200px) { .workorder-layout { grid-template-columns: 1fr; } .create-panel { position: static; } .order-metrics { grid-template-columns: repeat(3, 1fr); } .operation-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .workorder-entry-menu { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .detail-grid, .order-metrics { grid-template-columns: 1fr; } .schedule-run-summary-head { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 760px) {
+  .detail-grid, .order-metrics { grid-template-columns: 1fr; }
+  .schedule-run-summary-head { align-items: flex-start; flex-direction: column; }
+  .task-create-head { align-items: flex-start; flex-direction: column; }
+}
 </style>
