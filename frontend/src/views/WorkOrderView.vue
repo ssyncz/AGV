@@ -150,6 +150,10 @@ const primaryAction = computed(() => {
   const status = selectedOrder.value?.status
   return PRIMARY_BY_STATUS[status] || null
 })
+const canCancelOrder = computed(() => {
+  const status = selectedOrder.value?.status
+  return Boolean(status) && !['completed', 'cancelled'].includes(status)
+})
 const moreActions = computed(() => {
   const order = selectedOrder.value
   if (!order) return []
@@ -160,9 +164,6 @@ const moreActions = computed(() => {
   }
   if (order.quality_status === 'fail' && status !== 'completed') {
     items.push({ key: 'quality-check', label: '重新提交质检' })
-  }
-  if (!['completed', 'cancelled'].includes(status)) {
-    items.push({ key: 'cancel', label: '取消工单', danger: true })
   }
   return items
 })
@@ -191,6 +192,26 @@ async function runAction(action, payload = {}) {
 function blockOrder() {
   const reason = window.prompt('请输入阻塞原因')
   if (reason?.trim()) runAction('block', { reason })
+}
+
+async function cancelWorkOrder() {
+  const order = selectedOrder.value
+  if (!order) return
+  const confirmed = window.confirm(
+    `确认取消工单 ${order.order_no}？
+该工单下所有未完成运输任务和生产工序将一并取消，此操作不可恢复。`,
+  )
+  if (!confirmed) return
+  busy.value = 'cancel'
+  try {
+    await api.workOrderAction(order.id, 'cancel', { reason: '一键取消工单' })
+    emit('notify', { message: `工单 ${order.order_no} 及关联任务已全部取消` })
+    await Promise.all([loadOrders(), loadTimeline()])
+  } catch (error) {
+    emit('notify', { message: error.message, type: 'error' })
+  } finally {
+    busy.value = ''
+  }
 }
 
 async function addTask() {
@@ -313,6 +334,12 @@ onMounted(async () => {
               @click="onPrimary"
             >{{ busy === primaryAction.key ? '处理中...' : primaryAction.label }}</button>
             <span v-else class="tag">流程已结束</span>
+            <button
+              v-if="canCancelOrder"
+              class="btn btn-sm btn-danger"
+              :disabled="Boolean(busy)"
+              @click="cancelWorkOrder"
+            >{{ busy === 'cancel' ? '正在取消...' : '一键取消工单' }}</button>
             <ActionMenu :items="moreActions" @select="onMore" />
           </div>
         </div>
