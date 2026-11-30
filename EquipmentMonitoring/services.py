@@ -31,6 +31,30 @@ FEATURE_LABELS = {
     "tool_wear": "刀具磨损",
 }
 
+# ---------------- 物理派生特征 ----------------
+# 出处：agv_eval/预测与设备_算法评估.md（特征工程 + 阈值调优，均不换算法）。
+# 只保留 3 个：agv_fix/bench_equipment_cv.py 的 5 折对比显示，第 4 个 temp_x_wear
+# （温度×磨损）在 RF 上拉低 PR-AUC 与 F1、在 LightGBM 上拉低 macro-F1，属于噪声，已剔除。
+#   5 折（ai4i，分层）AUROC：RF 0.9390→0.9447，LightGBM 0.9211→0.9270；
+#                             macro-F1：RF 0.5157→0.5241，LightGBM 0.5307→0.5420。
+ENGINEERED_FEATURES = [
+    "power",
+    "wear_ratio",
+    "vib_x_current",
+]
+
+ENGINEERED_FEATURE_LABELS = {
+    "power": "功率（电流×转速）",
+    "wear_ratio": "磨损率（磨损/转速）",
+    "vib_x_current": "振动×电流",
+}
+FEATURE_LABELS.update(ENGINEERED_FEATURE_LABELS)
+
+# 只有这些数据源具备完整的 5 个原始传感器列。NASA / Figshare 的 tool_wear、current_a
+# 在 dataset_features 里被当作泄漏列排除（见那里的 meta 注释），不能靠派生特征把它们
+# 重新带进特征集，否则等于把泄漏换个名字放回去。
+ENGINEERED_SOURCES = frozenset({"synthetic", "ai4i_equipment"})
+
 STATE_LABELS = {
     "normal": "正常",
     "worn": "磨损",
@@ -51,6 +75,84 @@ MODEL_LABELS = {
     "hist_gradient_boosting": "HistGradientBoosting",
     "random_forest": "RandomForest",
 }
+
+
+def augment_features(frame: pd.DataFrame, source: str = "synthetic") -> pd.DataFrame:
+    """在原始 5 个传感器列之外补充物理派生特征。
+
+    - ``power``         = 电流 × 主轴转速，近似切削功率（比单看电流更稳）
+    - ``wear_ratio``    = 刀具磨损 / 主轴转速，同等磨损下转速越高越危险
+    - ``vib_x_current`` = 振动 × 电流，负载与振动的耦合项，磨损时两者同时抬升
+
+    训练与推理**必须**共用这一个函数，否则特征口径会漂移。
+    仅在具备完整原始传感器列、且数据源不是多特征工程集时生效；其余情况原样返回，
+    保证 NASA / Figshare 的既有行为完全不变。
+    """
+    if source not in ENGINEERED_SOURCES:
+        return frame
+    required = (
+        "current_a",
+        "spindle_speed_rpm",
+        "tool_wear",
+        "vibration_mm_s",
+    )
+    if any(column not in frame.columns for column in required):
+        return frame
+
+    augmented = frame.copy()
+    rpm = augmented["spindle_speed_rpm"].replace(0, np.nan)
+    augmented["power"] = augmented["current_a"] * augmented["spindle_speed_rpm"]
+    augmented["wear_ratio"] = augmented["tool_wear"] / rpm
+    augmented["vib_x_current"] = augmented["vibration_mm_s"] * augmented["current_a"]
+    return augmented.fillna({feature: 0.0 for feature in ENGINEERED_FEATURES})
+
+
+def _tune_alert_threshold(model, label_encoder, features, target) -> dict:
+    """在验证集上搜索异常分（1 - P(normal)）的最优阈值。
+
+    原来判定只用 argmax，等于把异常阈值写死成 0.5；在 3.39% 异常率下这个点离最优
+    很远（实测 F1 0.486 → 0.548）。这里把阈值变成从验证集**算出来的数**，而不是
+    一个拍脑袋的常数。任何异常都退化为 0.5，不影响主流程。
+    """
+    from sklearn.metrics import average_precision_score, roc_auc_score
+
+    try:
+        classes = [int(code) for code in model.named_steps["classifier"].classes_]
+        normal_index = classes.index(int(label_encoder.transform(["normal"])[0]))
+        abnormal_score = 1.0 - model.predict_proba(features)[:, normal_index]
+        is_abnormal = (np.asarray(target) != "normal").astype(int)
+
+        best_f1, best_threshold = -1.0, 0.5
+        for step in range(20, 981):  # 0.020 ~ 0.980，步长 0.001
+            threshold = step / 1000.0
+            score = f1_score(
+                is_abnormal,
+                (abnormal_score >= threshold).astype(int),
+                zero_division=0,
+            )
+            if score > best_f1:
+                best_f1, best_threshold = float(score), threshold
+
+        return {
+            "threshold": round(best_threshold, 3),
+            "f1": round(best_f1, 4),
+            "f1_at_0.5": round(
+                float(
+                    f1_score(
+                        is_abnormal,
+                        (abnormal_score >= 0.5).astype(int),
+                        zero_division=0,
+                    )
+                ),
+                4,
+            ),
+            "auroc": round(float(roc_auc_score(is_abnormal, abnormal_score)), 4),
+            "pr_auc": round(float(average_precision_score(is_abnormal, abnormal_score)), 4),
+            "abnormal_rate": round(float(is_abnormal.mean()), 4),
+            "source": "验证集 F1 最优（get_model_bundle 内计算）",
+        }
+    except Exception:  # noqa: BLE001 - 阈值优化失败不能影响模型训练
+        return {"threshold": 0.5, "source": "回退默认 0.5"}
 
 
 class EquipmentMonitoringError(ValueError):
@@ -199,6 +301,10 @@ def _build_classifier(model_type: str):
             reg_lambda=0.1,
             random_state=RANDOM_SEED,
             n_jobs=-1,
+            # 训练日志静音：否则每次 fit 会把上千行 "[Warning] No further splits"
+            # 打到后端 stdout，淹掉真正的错误信息
+            verbose=-1,
+            force_col_wise=True,
         )
     if model_type == "xgboost":
         import xgboost as xgb
@@ -364,7 +470,9 @@ def dataset_features(source: str, frame: pd.DataFrame) -> list[str]:
         ]
         if feats:
             return feats
-    return [c for c in FEATURE_COLUMNS if c in frame.columns]
+    return [c for c in FEATURE_COLUMNS if c in frame.columns] + [
+        c for c in ENGINEERED_FEATURES if c in frame.columns
+    ]
 
 
 def compare_datasets() -> list[dict]:
@@ -436,6 +544,7 @@ def get_model_bundle(
     hist_gradient_boosting / random_forest，默认 auto 按可用性自动选择。
     """
     frame = generate_training_frame() if source == "synthetic" else load_dataset(source)
+    frame = augment_features(frame, source)
     feature_columns = dataset_features(source, frame)
     features = frame[feature_columns]
     target = frame["label"]
@@ -485,6 +594,7 @@ def get_model_bundle(
         classifier__sample_weight=sample_weight,
     )
     predictions = label_encoder.inverse_transform(model.predict(test_features))
+    alert_metrics = _tune_alert_threshold(model, label_encoder, test_features, test_target)
 
     classifier = model.named_steps["classifier"]
     importances = _classifier_importance(
@@ -530,6 +640,8 @@ def get_model_bundle(
             "algorithm": f"StandardScaler + {MODEL_LABELS[model_type]}",
             "class_weight": None if smote_used else "balanced",
             "smote_used": smote_used,
+            "feature_engineering": [c for c in feature_columns if c in ENGINEERED_FEATURES],
+            "alert": alert_metrics,
             "training_samples": len(train_features),
             "validation_samples": len(test_features),
             "data_source": source,
@@ -594,6 +706,7 @@ def get_worn_detector(source: str = "ai4i_equipment") -> dict:
         return cached
 
     frame = generate_training_frame() if source == "synthetic" else load_dataset(source)
+    frame = augment_features(frame, source)
     feature_names = dataset_features(source, frame)
     features = frame[feature_names]
     target = (frame["label"] == "worn").astype(int)
@@ -652,7 +765,9 @@ def worn_warning(
     阈值越低召回越高（0.6 → 召回约 0.48；0.1 → 约 0.72；0.05 → 约 0.83）。
     """
     bundle = get_worn_detector(source)
-    prob = bundle["model"].predict_proba(frame[bundle["features"]])[:, 1]
+    prob = bundle["model"].predict_proba(
+        augment_features(frame, source)[bundle["features"]]
+    )[:, 1]
     score = float(prob[-1])
     return {
         "worn_score": round(score, 4),
@@ -688,35 +803,53 @@ def diagnose_equipment(
     model_type: str = "auto",
     use_smote: bool = False,
     worn_threshold: float = 0.6,
+    alert_threshold: float | None = None,
 ) -> dict:
     """对多变量传感器序列进行分类，并返回规则告警与可视化数据。
 
     data_source 决定使用哪套训练数据：默认内置合成数据，也可传真实数据集名
     （例如 "ai4i_equipment"，对应 datasets/equipment/ai4i_equipment.csv）。
     model_type / use_smote 传给 get_model_bundle，控制分类器与不平衡处理策略。
+    alert_threshold 为异常告警阈值（异常分 = 1 - P(normal)）；留空则用验证集调优值。
     """
     frame = _normalize_records(records)
     bundle = get_model_bundle(data_source, model_type=model_type, use_smote=use_smote)
     model = bundle["model"]
+    inference_source = bundle.get("data_source") or data_source
 
+    # 训练特征是「原始列 + 派生列」，推理必须走同一个 augment_features
+    feature_source = augment_features(frame, inference_source)
     feature_names = list(bundle.get("features") or FEATURE_COLUMNS)
-    missing = [c for c in feature_names if c not in frame.columns]
+    missing = [c for c in feature_names if c not in feature_source.columns]
     if missing:
         raise EquipmentMonitoringError(
             "训练特征与输入数据不匹配，缺少：" + "、".join(missing[:5])
         )
-    feature_frame = frame[feature_names]
+    feature_frame = feature_source[feature_names]
     predicted = model.predict(feature_frame)
     probabilities = model.predict_proba(feature_frame)
     encoder = bundle.get("label_encoder")
     if encoder is not None:
         # 模型内部以 0..n-1 编码训练，这里解码回 normal/worn/fault
         predicted = encoder.inverse_transform(predicted.astype(int))
-    classes = list(model.named_steps["classifier"].classes_)
+    classes = [int(code) for code in model.named_steps["classifier"].classes_]
+    if encoder is not None:
+        # classes_ 是编码后的整数，必须映射回标签，否则按标签取概率永远取不到
+        class_labels = [str(label) for label in encoder.inverse_transform(classes)]
+    else:
+        class_labels = [str(code) for code in classes]
     probability_by_class = {
         label: probabilities[:, index]
-        for index, label in enumerate(classes)
+        for index, label in enumerate(class_labels)
     }
+    normal_probability = probability_by_class.get("normal", np.zeros(len(frame)))
+    abnormal_score = 1.0 - float(normal_probability[-1])
+    alert_metrics = (bundle.get("metrics") or {}).get("alert") or {}
+    resolved_alert_threshold = (
+        float(alert_threshold)
+        if alert_threshold is not None
+        else float(alert_metrics.get("threshold", 0.5))
+    )
 
     rows = []
     activated_alerts = []
@@ -762,7 +895,7 @@ def diagnose_equipment(
         warning = worn_warning(
             frame,
             threshold=worn_threshold,
-            source=bundle.get("data_source") or "ai4i_equipment",
+            source=inference_source,
         )
     except Exception as exc:  # noqa: BLE001 - 检测头失败不影响主流程
         warning = {"worn_alert": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -809,6 +942,17 @@ def diagnose_equipment(
         ),
         "state_distribution": state_distribution,
         "rule_alerts": _summarize_alerts(activated_alerts),
+        "alert": {
+            "score": round(abnormal_score, 4),
+            "threshold": round(resolved_alert_threshold, 4),
+            "is_alert": bool(abnormal_score >= resolved_alert_threshold),
+            "score_definition": "异常分 = 1 - P(normal)",
+            "threshold_source": alert_metrics.get("source", "默认 0.5"),
+            "validation_metrics": {
+                key: alert_metrics.get(key)
+                for key in ("f1", "f1_at_0.5", "auroc", "pr_auc", "abnormal_rate")
+            },
+        },
         "feature_summary": feature_summary,
         "feature_importance": bundle["feature_importance"],
         "model_metrics": bundle["metrics"],
@@ -836,6 +980,7 @@ def get_anomaly_detector(source: str = "synthetic") -> dict:
     from sklearn.preprocessing import StandardScaler
 
     frame = generate_training_frame() if source == "synthetic" else load_dataset(source)
+    frame = augment_features(frame, source)
     feature_names = dataset_features(source, frame)
     normal = frame[frame["label"] == "normal"][feature_names].to_numpy(dtype=float)
     if len(normal) < 50:
@@ -859,7 +1004,9 @@ def get_anomaly_detector(source: str = "synthetic") -> dict:
 def anomaly_scores(frame: pd.DataFrame, source: str = "synthetic") -> dict:
     """给一段时序打分：绝对异常分（相对同源正常分布）+ 越线统计。"""
     bundle = get_anomaly_detector(source)
-    X = bundle["scaler"].transform(frame[bundle["features"]].to_numpy(dtype=float))
+    X = bundle["scaler"].transform(
+        augment_features(frame, source)[bundle["features"]].to_numpy(dtype=float)
+    )
     scores = np.asarray(bundle["detector"].decision_function(X), dtype=float)
     threshold = bundle["threshold"]
     flagged = int((scores > threshold).sum())
