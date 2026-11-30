@@ -38,7 +38,15 @@ const router = createRouter({
 })
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title || '运营平台'} · AGV 制造运营系统`
+  let title = to.meta.title || '运营平台'
+  if (to.path === '/equipment' && to.query.step === 'result') title = '诊断结果'
+  if (to.path === '/forecast' && to.query.step === 'routes') title = '路线配置'
+  if (to.path === '/forecast' && to.query.step === 'result') title = '预测结果'
+  if (to.path === '/forecast' && to.query.step === 'plan') title = '生产计划'
+  if (to.path === '/forecast' && to.query.step === 'schedule') title = '生产排程'
+  if (to.path === '/work-orders' && to.query.view === 'create') title = '新建生产工单'
+  if (to.path === '/work-orders' && to.query.work_order) title = '工单详情'
+  document.title = `${title} · AGV 制造运营系统`
 })
 
 export default router

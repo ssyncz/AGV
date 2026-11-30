@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ActionMenu from '../components/ActionMenu.vue'
 
 const emit = defineEmits(['notify'])
+const router = useRouter()
 
 const FEATURES = [
   { key: 'temperature_c', label: '温度 ℃', threshold: 74, color: '#e08a3c' },
@@ -321,6 +322,7 @@ async function runDiagnosis() {
     await loadOverview()
     await loadWorkOrders()
     if (subTab.value === 'records') await loadRecords()
+    await router.replace({ path: '/equipment', query: { step: 'result' } })
   } catch (err) {
     error.value = err.message
     notify(err.message, 'error')
@@ -329,20 +331,41 @@ async function runDiagnosis() {
   }
 }
 
-function openRecords() {
+function loadRecordsView() {
   subTab.value = 'records'
   loadRecords()
 }
 
+function openRecords() {
+  loadRecordsView()
+  router.push({ path: '/equipment', query: { tab: 'records' } })
+}
+
 const route = useRoute()
-// 深链接：/equipment?tab=tools 直达刀具与换刀
-if (route.query.tab === 'tools') {
+const diagnosisResultPage = computed(() => subTab.value === 'diagnose' && route.query.step === 'result')
+
+function openDiagnosis() {
+  subTab.value = 'diagnose'
+  router.push({ path: '/equipment' })
+}
+
+function loadToolsView() {
   subTab.value = 'tools'
   loadTools()
   loadToolRecords()
   loadActiveOrders()
+}
+
+function openTools() {
+  loadToolsView()
+  router.push({ path: '/equipment', query: { tab: 'tools' } })
+}
+
+// 深链接：/equipment?tab=tools 直达刀具与换刀
+if (route.query.tab === 'tools') {
+  loadToolsView()
 } else if (route.query.tab === 'records') {
-  openRecords()
+  loadRecordsView()
 }
 
 onMounted(() => {
@@ -360,17 +383,17 @@ onUnmounted(() => {
   <section class="panel">
     <div class="panel-head">
       <div>
-        <div class="panel-title">设备状态监测</div>
+        <div class="panel-title">{{ diagnosisResultPage ? '设备诊断结果' : '设备状态监测' }}</div>
       </div>
       <div class="toolbar-right">
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'diagnose' }" @click="subTab = 'diagnose'">在线诊断</button>
+        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'diagnose' }" @click="openDiagnosis">在线诊断</button>
         <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRecords">诊断记录</button>
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'tools' }" @click="subTab = 'tools'; loadTools(); loadToolRecords(); loadActiveOrders()">刀具与换刀</button>
+        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'tools' }" @click="openTools">刀具与换刀</button>
       </div>
     </div>
 
     <div class="panel-body">
-      <div class="grid stats-grid">
+      <div v-if="!diagnosisResultPage" class="grid stats-grid">
         <div class="mini-stat panel"><span>累计诊断</span><strong>{{ overview.total || 0 }}</strong></div>
         <div class="mini-stat panel"><span>平均置信度</span><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></div>
         <div class="mini-stat panel"><span>模型准确率</span><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></div>
@@ -378,7 +401,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 训练数据集对比：ai4i（46 条 worn）vs NASA 铣削（760 条 worn） -->
-      <section class="panel mt-16">
+      <section v-if="!diagnosisResultPage" class="panel mt-16">
         <div class="panel-head">
           <div>
             <div class="panel-title">训练数据集对比（worn 类效果）</div>
@@ -423,8 +446,8 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <div v-if="subTab === 'diagnose'" class="grid equipment-grid mt-16">
-        <section class="panel">
+      <div v-if="subTab === 'diagnose'" class="grid equipment-grid mt-16" :class="{ 'diagnosis-config-stage': !diagnosisResultPage, 'diagnosis-result-stage': diagnosisResultPage }">
+        <section v-if="!diagnosisResultPage" class="panel">
           <div class="panel-head"><div><div class="panel-title">数据配置</div></div></div>
           <div class="panel-body">
             <div class="form-grid">
@@ -479,10 +502,13 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section class="panel">
+        <section v-if="diagnosisResultPage" class="panel">
           <div class="panel-head">
             <div><div class="panel-title">诊断结果</div></div>
-            <span v-if="result" class="tag">{{ result.predicted_state_label }}</span>
+            <div class="toolbar-right">
+              <button class="btn btn-sm" @click="openDiagnosis">← 返回诊断配置</button>
+              <span v-if="result" class="tag">{{ result.predicted_state_label }}</span>
+            </div>
           </div>
           <div class="panel-body">
             <div v-if="result" class="grid metric-grid">
@@ -771,12 +797,21 @@ onUnmounted(() => {
 .inline-field { white-space: nowrap; }
 .inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
 .input-sm { width: 76px; padding: 5px 8px; }
-.equipment-grid { grid-template-columns: minmax(340px, 0.85fr) minmax(0, 1.35fr); align-items: start; }
+.equipment-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.diagnosis-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.diagnosis-config-stage .form-grid .field.full { grid-column: 1 / -1; }
+.diagnosis-result-stage > .panel { min-width: 0; }
 .equipment-chart { width: 100%; min-height: 250px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
 .state-bars { display: grid; gap: 9px; }
 .state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: 11px; }
-@media (max-width: 980px) { .equipment-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 980px) {
+  .equipment-grid { grid-template-columns: minmax(0, 1fr); }
+  .diagnosis-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .diagnosis-config-stage .form-grid { grid-template-columns: 1fr; }
+}
 
 /* ---- 磨损（worn）预警卡片 ---- */
 .worn-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--fill-1); display: grid; gap: 9px; }
