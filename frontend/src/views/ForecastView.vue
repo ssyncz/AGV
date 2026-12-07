@@ -1,10 +1,12 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
 
 const emit = defineEmits(['notify', 'refresh'])
+const pageRoute = useRoute()
+const router = useRouter()
 
 const MODEL_LABELS = {
   auto: '按数据集回测选型',
@@ -34,6 +36,18 @@ const planning = ref(false)
 const scheduling = ref(false)
 const routeMode = ref('single')
 const planRoutes = reactive([])
+const pageStep = computed(() => {
+  const step = String(pageRoute.query.step || '')
+  return ['result', 'plan', 'routes', 'schedule'].includes(step) ? step : 'forecast'
+})
+const routeConfigOpen = computed(() => pageStep.value === 'routes')
+const stepTitle = computed(() => ({
+  forecast: '订单需求预测',
+  result: '预测结果',
+  plan: '生产计划配置',
+  routes: '路线配置',
+  schedule: '生产排程',
+})[pageStep.value])
 
 function isoLocalDate(offsetDays = 0) {
   const value = new Date()
@@ -222,6 +236,19 @@ function setRouteMode(mode) {
   if (mode === 'multi') initializeRoutes()
 }
 
+function openRouteConfig() {
+  setRouteMode('multi')
+  router.push({ path: '/forecast', query: { step: 'routes' } })
+}
+
+function closeRouteConfig() {
+  router.push({ path: '/forecast', query: { step: 'plan' } })
+}
+
+function goStep(step) {
+  router.push({ path: '/forecast', query: step === 'forecast' ? {} : { step } })
+}
+
 function addPlanRoute() {
   const pair = nextAvailablePair()
   if (!pair) return notify('没有更多可用的取放货点组合', 'error')
@@ -287,6 +314,7 @@ async function runForecast() {
     notify(`预测完成，采用 ${result.value.selected_model_label}`)
     await loadOverview()
     if (subTab.value === 'records') await loadRuns()
+    await router.replace({ path: '/forecast', query: { step: 'result' } })
   } catch (err) {
     error.value = err.message
     notify(err.message, 'error')
@@ -343,6 +371,7 @@ async function generatePlan() {
     scheduleResult.value = null
     notify(response.message)
     emit('refresh')
+    await router.replace({ path: '/forecast', query: { step: 'schedule' } })
   } catch (err) {
     notify(err.message, 'error')
   } finally {
@@ -385,30 +414,110 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="panel">
+  <section v-if="routeConfigOpen" class="panel route-config-page">
     <div class="panel-head">
       <div>
-        <div class="panel-title">订单需求预测</div>
+        <div class="panel-title">多路线任务分配</div>
+        <div class="panel-desc">为同一个生产计划配置多条取货和放货路线，并按份额分配运输任务</div>
+      </div>
+      <button type="button" class="btn btn-sm" @click="closeRouteConfig">← 返回计划参数</button>
+    </div>
+    <div class="panel-body">
+      <div class="route-page-summary">
+        <span>路线数量 <strong>{{ planRoutes.length }}</strong></span>
+        <span>任务份额 <strong>{{ routeShareTotal.toFixed(2) }}</strong></span>
+        <span>每条路线需设置起终点、货物、重量、优先级和份额</span>
+      </div>
+      <div class="route-edit-list route-config-page-list">
+        <article v-for="(route, index) in planRoutes" :key="index" class="route-edit-card">
+          <div class="route-edit-card-head">
+            <strong>路线 {{ index + 1 }}</strong>
+            <button type="button" class="link-btn danger" @click="removePlanRoute(index)">删除</button>
+          </div>
+          <div class="route-edit-grid">
+            <div class="field">
+              <label>取货点</label>
+              <select v-model="route.pickup_node_id" class="select">
+                <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>放货点</label>
+              <select v-model="route.dropoff_node_id" class="select">
+                <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>任务份额</label>
+              <input v-model.number="route.share" type="number" min="0.01" step="1" class="input" />
+            </div>
+            <div class="field">
+              <label>货物名称</label>
+              <input v-model="route.cargo_name" class="input" />
+            </div>
+            <div class="field">
+              <label>单任务重量 (kg)</label>
+              <input v-model.number="route.cargo_weight" type="number" min="0.1" step="0.1" class="input" />
+            </div>
+            <div class="field">
+              <label>优先级</label>
+              <select v-model.number="route.priority" class="select">
+                <option :value="1">低</option><option :value="2">普通</option><option :value="3">高</option><option :value="4">紧急</option>
+              </select>
+            </div>
+          </div>
+        </article>
+      </div>
+      <div class="route-page-actions">
+        <div>
+          <button type="button" class="btn btn-sm" @click="rebalanceRoutes">平均分配</button>
+          <button type="button" class="btn btn-sm btn-primary" @click="addPlanRoute">新增路线</button>
+        </div>
+        <div>
+          <button type="button" class="btn btn-sm" @click="closeRouteConfig">取消</button>
+          <button type="button" class="btn btn-primary" :disabled="planning" @click="generatePlan">
+            {{ planning ? '正在生成...' : '保存并生成生产计划' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section v-else class="panel">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">{{ stepTitle }}</div>
       </div>
       <div class="toolbar-right">
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'predict' }" @click="subTab = 'predict'">在线预测</button>
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRuns">预测记录</button>
+        <template v-if="pageStep === 'forecast'">
+          <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'predict' }" @click="subTab = 'predict'">在线预测</button>
+          <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRuns">预测记录</button>
+        </template>
+        <button
+          v-else
+          class="btn btn-sm"
+          @click="goStep(pageStep === 'schedule' ? 'plan' : 'forecast')"
+        >← 返回上一步</button>
       </div>
     </div>
 
     <div class="panel-body">
-      <div class="grid stats-grid">
+      <div v-if="pageStep === 'forecast'" class="grid stats-grid">
         <div class="mini-stat panel"><span>累计预测</span><strong>{{ overview.total || 0 }}</strong></div>
         <div class="mini-stat panel"><span>平均 MAPE</span><strong>{{ overview.average_mape || 0 }}%</strong></div>
         <div class="mini-stat panel"><span>历史预测总量</span><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></div>
         <div class="mini-stat panel"><span>候选模型</span><strong>{{ Object.keys(MODEL_LABELS).length - 1 }}</strong></div>
       </div>
 
-      <div v-if="subTab === 'predict'" class="grid forecast-grid mt-16">
-        <section class="panel">
+      <div
+        v-if="subTab === 'predict' && (pageStep === 'forecast' || pageStep === 'result')"
+        class="grid forecast-grid mt-16"
+        :class="{ 'forecast-config-stage': pageStep === 'forecast', 'forecast-result-stage': pageStep === 'result' }"
+      >
+        <section v-if="pageStep === 'forecast'" class="panel">
           <div class="panel-head"><div><div class="panel-title">预测配置</div></div></div>
           <div class="panel-body">
-            <div class="form-grid">
+            <div class="form-grid forecast-config-grid">
               <div class="field">
                 <label>数据来源</label>
                 <select v-model="sourceKind" class="select" :disabled="running">
@@ -456,7 +565,7 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section class="panel">
+        <section v-if="pageStep === 'result' && result" class="panel">
           <div class="panel-head">
             <div><div class="panel-title">预测结果</div></div>
             <span v-if="result" class="tag">{{ result.selected_model_label }}</span>
@@ -521,12 +630,21 @@ onUnmounted(() => {
                   </tbody>
                 </table>
               </div>
+              <div class="forecast-next-row mt-16">
+                <span>预测已完成，下一步配置生产计划和运输路线。</span>
+                <button class="btn btn-primary" @click="goStep('plan')">配置生产计划 →</button>
+              </div>
             </template>
           </div>
         </section>
       </div>
 
-      <div v-if="subTab === 'predict' && result" class="grid production-chain-grid mt-16">
+      <div v-if="pageStep === 'result' && !result" class="empty mt-16">暂无预测结果，请返回上一步重新预测。</div>
+
+      <div
+        v-if="subTab === 'predict' && pageStep === 'plan' && result"
+        class="plan-step-page mt-16"
+      >
         <section class="panel">
           <div class="panel-head">
             <div>
@@ -535,7 +653,7 @@ onUnmounted(() => {
             <span class="tag">需求 → 任务</span>
           </div>
           <div class="panel-body">
-            <div class="form-grid">
+            <div class="form-grid plan-config-grid">
               <div class="field full">
                 <label>计划名称</label>
                 <input v-model="planConfig.name" class="input" placeholder="例如：11 月第 1 周生产补货计划" />
@@ -604,65 +722,29 @@ onUnmounted(() => {
                 </div>
               </template>
 
-              <div v-else class="field full route-editor-field">
-                <div class="route-editor-head">
-                  <div>
-                    <label>多路线任务分配</label>
-                  </div>
-                  <div class="route-editor-actions">
-                    <span class="tag">份额合计 {{ routeShareTotal.toFixed(2) }}</span>
-                    <button type="button" class="btn btn-sm" @click="rebalanceRoutes">平均分配</button>
-                    <button type="button" class="btn btn-sm btn-primary" @click="addPlanRoute">新增路线</button>
-                  </div>
+              <div v-else class="field full route-config-entry">
+                <div>
+                  <strong>多路线配置</strong>
+                  <span>已配置 {{ planRoutes.length }} 条路线，任务份额合计 {{ routeShareTotal.toFixed(2) }}</span>
                 </div>
-                <div class="route-edit-list">
-                  <article v-for="(route, index) in planRoutes" :key="index" class="route-edit-card">
-                    <div class="route-edit-card-head">
-                      <strong>路线 {{ index + 1 }}</strong>
-                      <button type="button" class="link-btn danger" @click="removePlanRoute(index)">删除</button>
-                    </div>
-                    <div class="route-edit-grid">
-                      <div class="field">
-                        <label>取货点</label>
-                        <select v-model="route.pickup_node_id" class="select">
-                          <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
-                        </select>
-                      </div>
-                      <div class="field">
-                        <label>放货点</label>
-                        <select v-model="route.dropoff_node_id" class="select">
-                          <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
-                        </select>
-                      </div>
-                      <div class="field">
-                        <label>任务份额</label>
-                        <input v-model.number="route.share" type="number" min="0.01" step="1" class="input" />
-                      </div>
-                      <div class="field">
-                        <label>货物名称</label>
-                        <input v-model="route.cargo_name" class="input" />
-                      </div>
-                      <div class="field">
-                        <label>单任务重量 (kg)</label>
-                        <input v-model.number="route.cargo_weight" type="number" min="0.1" step="0.1" class="input" />
-                      </div>
-                      <div class="field">
-                        <label>优先级</label>
-                        <select v-model.number="route.priority" class="select">
-                          <option :value="1">低</option><option :value="2">普通</option><option :value="3">高</option><option :value="4">紧急</option>
-                        </select>
-                      </div>
-                    </div>
-                  </article>
-                </div>
+                <button type="button" class="btn btn-sm btn-primary" @click="openRouteConfig">进入路线配置 →</button>
               </div>
             </div>
-            <button class="btn btn-primary btn-block mt-16" :disabled="planning" @click="generatePlan">
-              {{ planning ? '正在生成生产任务...' : '生成生产计划与运输任务' }}
+            <button
+              class="btn btn-primary btn-block mt-16"
+              :disabled="planning"
+              @click="routeMode === 'single' ? generatePlan() : openRouteConfig()"
+            >
+              {{ routeMode === 'multi' ? '进入路线配置 →' : (planning ? '正在生成生产任务...' : '生成生产计划与运输任务') }}
             </button>
           </div>
         </section>
 
+      </div>
+
+      <div v-if="pageStep === 'plan' && !result" class="empty mt-16">请先完成订单预测，再配置生产计划。</div>
+
+      <div v-if="pageStep === 'schedule' && planResult" class="schedule-step-page mt-16">
         <section class="panel">
           <div class="panel-head">
             <div>
@@ -692,8 +774,6 @@ onUnmounted(() => {
                 {{ scheduling ? '正在联合排程...' : planResult.status === 'planned' ? '执行生产排程' : '该计划已完成排程' }}
               </button>
             </template>
-            <div v-else class="empty">暂无生产排程</div>
-
             <template v-if="scheduleResult">
               <div class="notice success mt-16">
                 已完成排程：{{ scheduleRun.agv_count }} 台 AGV、{{ scheduleRun.task_count }} 个任务；准点率 {{ scheduleRun.on_time_rate }}%。
@@ -713,10 +793,11 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
+      <div v-else-if="pageStep === 'schedule'" class="empty mt-16">请先生成生产计划，再执行生产排程。</div>
 
-      <ScheduleGantt v-if="subTab === 'predict' && scheduleResult" :result="scheduleResult" />
+      <ScheduleGantt v-if="pageStep === 'schedule' && scheduleResult" :result="scheduleResult" />
 
-      <div v-if="subTab === 'records'" class="mt-16">
+      <div v-if="subTab === 'records' && pageStep === 'forecast'" class="mt-16">
         <div class="section-toolbar">
           <span class="muted small">共 {{ runs.length }} 条预测记录</span>
           <button class="btn btn-sm" :disabled="loadingRuns" @click="loadRuns">{{ loadingRuns ? '加载中...' : '刷新记录' }}</button>
@@ -746,12 +827,82 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.forecast-grid { grid-template-columns: minmax(340px, 0.78fr) minmax(0, 1.52fr); align-items: start; }
-.forecast-chart { width: 100%; min-height: 280px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.forecast-grid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  height: auto;
+  min-height: 0;
+  align-items: stretch;
+}
+.forecast-config-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.forecast-chart { width: 100%; min-height: 320px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.forecast-next-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text-soft);
+  background: var(--fill-1);
+  font-size: 11.5px;
+}
+.forecast-next-row .btn { flex: 0 0 auto; }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
 .forecast-divider { stroke: var(--chart-divider); stroke-width: 1; stroke-dasharray: 4 5; }
 .forecast-axis { display: flex; justify-content: space-between; padding: 6px 42px 0; color: var(--muted); font-size: 10px; }
-.production-chain-grid { grid-template-columns: minmax(360px, 1.08fr) minmax(0, 0.92fr); align-items: start; }
+.production-chain-grid {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  align-items: stretch;
+}
+.production-chain-grid.has-result {
+  height: clamp(500px, calc(100dvh - 330px), 780px);
+  min-height: 0;
+}
+.production-chain-grid.is-empty { grid-template-columns: minmax(0, 1fr); }
+.production-chain-grid > .panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.production-chain-grid > .panel > .panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.plan-config-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.production-chain-grid.has-result .plan-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plan-step-page,
+.schedule-step-page { display: grid; gap: 14px; }
+.route-config-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--fill-1);
+}
+.route-config-entry > div { display: grid; gap: 3px; }
+.route-config-entry strong { color: var(--text); font-size: 12.5px; }
+.route-config-entry span { color: var(--muted); font-size: 11px; }
+.route-config-page > .panel-body { padding: 16px 18px 18px; }
+.route-page-summary {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px;
+  color: var(--text-soft); background: var(--fill-1); font-size: 11.5px;
+}
+.route-page-summary strong { color: var(--text); font-size: 14px; }
+.route-config-page-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.route-config-page .route-edit-card { min-width: 0; }
+.route-page-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
+}
+.route-page-actions > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .deadline-option { display: flex; gap: 10px; align-items: flex-start; padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); cursor: pointer; }
 .deadline-option input { margin-top: 2px; accent-color: var(--cyan); }
 .deadline-option span { display: flex; flex-direction: column; gap: 3px; }
@@ -769,10 +920,19 @@ onUnmounted(() => {
 .route-edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .link-btn.danger { color: var(--red); }
 @media (max-width: 980px) {
-  .forecast-grid, .production-chain-grid { grid-template-columns: minmax(0, 1fr); }
+  .forecast-grid, .production-chain-grid { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .forecast-config-grid, .plan-config-grid,
+  .production-chain-grid.has-result .plan-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .route-config-page-list { grid-template-columns: minmax(0, 1fr); }
   .route-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .route-editor-head { flex-direction: column; }
   .route-editor-actions { justify-content: flex-start; }
 }
-@media (max-width: 620px) { .route-edit-grid { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .forecast-config-grid, .plan-config-grid,
+  .production-chain-grid.has-result .plan-config-grid,
+  .route-edit-grid { grid-template-columns: 1fr; }
+  .route-config-entry, .route-page-actions { align-items: stretch; flex-direction: column; }
+  .forecast-next-row { align-items: stretch; flex-direction: column; }
+}
 </style>

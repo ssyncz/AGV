@@ -36,7 +36,11 @@ const taskForm = reactive({
 
 const selectedId = computed(() => Number(route.query.work_order) || null)
 const selectedOrder = computed(() => orders.value.find((item) => item.id === selectedId.value) || timeline.value?.work_order || null)
-const pageMode = computed(() => (route.query.view === 'create' ? 'create' : 'center'))
+const pageMode = computed(() => {
+  if (route.query.view === 'create') return 'create'
+  if (route.query.view === 'detail' || selectedId.value) return 'detail'
+  return 'center'
+})
 const pickupNodes = computed(() => nodes.value.filter((item) => ['pickup', 'intersection'].includes(item.node_type)))
 const dropoffNodes = computed(() => nodes.value.filter((item) => ['dropoff', 'intersection'].includes(item.node_type)))
 
@@ -73,6 +77,10 @@ function switchWorkOrderMode(mode) {
     path: '/work-orders',
     query: mode === 'create' ? { view: 'create' } : {},
   })
+}
+
+function backToCenter() {
+  router.push({ path: '/work-orders' })
 }
 
 async function loadOrders() {
@@ -130,7 +138,7 @@ async function createOrder() {
     createForm.notes = ''
     emit('notify', { message: `工单 ${created.order_no} 已创建` })
     await loadOrders()
-    await router.push({ path: '/work-orders', query: { work_order: created.id } })
+    await router.push({ path: '/work-orders', query: { view: 'detail', work_order: created.id } })
   } catch (error) {
     emit('notify', { message: error.message, type: 'error' })
   } finally {
@@ -259,7 +267,7 @@ onMounted(async () => {
 
 <template>
   <div class="workorder-page">
-    <section class="workorder-entry-menu">
+    <section v-if="pageMode !== 'detail'" class="workorder-entry-menu">
       <button type="button" class="workorder-mode-card" :class="{ active: pageMode === 'create' }" @click="switchWorkOrderMode('create')">
         <span class="workorder-mode-icon">＋</span>
         <span><strong>新建生产工单</strong></span>
@@ -274,7 +282,7 @@ onMounted(async () => {
     <aside class="panel create-panel">
       <div class="panel-head"><div><div class="panel-title">新建生产工单</div></div></div>
       <div class="panel-body">
-        <div class="form-grid single">
+        <div class="form-grid create-order-grid">
           <div class="field"><label>工单名称</label><input v-model="createForm.title" class="input" placeholder="例如：A 型电机装配工单" /></div>
           <div class="field"><label>所属站点</label><select v-model="createForm.site" class="select"><option v-for="site in master.sites" :key="site.id" :value="site.id">{{ site.code }} · {{ site.name }}</option></select></div>
           <div class="field"><label>产品</label><select v-model="createForm.product" class="select"><option v-for="product in master.products" :key="product.id" :value="product.id">{{ product.code }} · {{ product.name }}</option></select></div>
@@ -282,7 +290,7 @@ onMounted(async () => {
           <div class="field"><label>优先级</label><select v-model.number="createForm.priority" class="select"><option :value="1">低</option><option :value="2">普通</option><option :value="3">高</option><option :value="4">紧急</option></select></div>
           <div class="field"><label>计划开始</label><input v-model="createForm.planned_start" class="input" type="date" /></div>
           <div class="field"><label>要求完成</label><input v-model="createForm.due_at" class="input" type="datetime-local" /></div>
-          <div class="field"><label>备注</label><textarea v-model="createForm.notes" class="input" rows="3"></textarea></div>
+          <div class="field full"><label>备注</label><textarea v-model="createForm.notes" class="input" rows="3"></textarea></div>
         </div>
         <button class="btn btn-primary btn-block mt-16" :disabled="busy === 'create'" @click="createOrder">{{ busy === 'create' ? '正在创建...' : '创建工单' }}</button>
       </div>
@@ -290,7 +298,7 @@ onMounted(async () => {
     </div>
 
     <main v-else>
-      <section class="panel">
+      <section v-if="pageMode === 'center'" class="panel">
         <div class="panel-head">
           <div><div class="panel-title">生产工单中心</div></div>
           <div class="toolbar-right">
@@ -313,7 +321,7 @@ onMounted(async () => {
                   <td>{{ order.completed_task_count || 0 }}/{{ order.task_count || 0 }}</td>
                   <td><span :class="{ 'text-danger': order.open_alert_count }">{{ order.open_alert_count || 0 }}</span></td>
                   <td class="small">{{ formatTime(order.due_at) }}</td>
-                  <td><RouterLink class="link-btn" :to="{ path: '/work-orders', query: { work_order: order.id } }">查看</RouterLink></td>
+                  <td><RouterLink class="link-btn" :to="{ path: '/work-orders', query: { view: 'detail', work_order: order.id } }">查看</RouterLink></td>
                 </tr>
                 <tr v-if="!orders.length"><td colspan="8"><div class="empty">暂无工单</div></td></tr>
               </tbody>
@@ -322,10 +330,11 @@ onMounted(async () => {
         </div>
       </section>
 
-      <section v-if="selectedOrder" class="panel mt-16">
+      <section v-if="pageMode === 'detail' && selectedOrder" class="panel">
         <div class="panel-head">
           <div><div class="panel-title">{{ selectedOrder.order_no }} · {{ selectedOrder.title }}</div></div>
           <div class="action-bar">
+            <button class="btn btn-sm" type="button" @click="backToCenter">← 返回工单列表</button>
             <StatusBadge :status="selectedOrder.status" :label="selectedOrder.status_display" />
             <button
               v-if="primaryAction"
@@ -475,17 +484,18 @@ onMounted(async () => {
 
 <style scoped>
 .workorder-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
-.workorder-page { display: grid; gap: 16px; }
+.workorder-page { display: grid; gap: 14px; }
 .workorder-entry-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.workorder-mode-card { display: flex; align-items: center; gap: 13px; padding: 15px 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--glass); color: inherit; text-align: left; box-shadow: var(--shadow); backdrop-filter: blur(14px); transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
+.workorder-mode-card { display: flex; align-items: center; gap: 13px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--glass); color: inherit; text-align: left; box-shadow: var(--shadow); backdrop-filter: blur(14px); transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-mode-card:hover { border-color: var(--accent-line); background: var(--card-bg); transform: translateY(-1px); }
 .workorder-mode-card.active { border-color: rgba(47,214,195,.55); background: linear-gradient(180deg, rgba(47,214,195,.2), rgba(47,214,195,.07)); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(47,214,195,.18), var(--shadow); }
 .workorder-mode-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; background: rgba(47,214,195,.16); border: 1px solid rgba(47,214,195,.28); color: var(--cyan); font-size: 19px; font-weight: 800; }
 .workorder-mode-card > span:last-child { display: grid; gap: 4px; }
 .workorder-mode-card strong { color: var(--text); font-size: 13.5px; }
-.workorder-create-layout { display: grid; grid-template-columns: minmax(0, 620px); align-items: start; }
+.workorder-create-layout { display: block; }
 .workorder-create-layout .create-panel { position: static; }
-.create-panel { position: sticky; top: 112px; }
+.create-panel { position: static; }
+.create-order-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid.single { grid-template-columns: minmax(0, 1fr); }
 .toolbar-right { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .selected { background: var(--accent-tint-weak); }
@@ -560,10 +570,11 @@ onMounted(async () => {
 .schedule-run-summary-metrics { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 9px; }
 .schedule-run-summary-metrics span { display: flex; align-items: baseline; gap: 4px; }
 .schedule-run-summary-metrics strong { color: var(--text); font-size: 12px; }
-@media (max-width: 1200px) { .workorder-layout { grid-template-columns: 1fr; } .create-panel { position: static; } .order-metrics { grid-template-columns: repeat(3, 1fr); } .operation-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1200px) { .workorder-layout { grid-template-columns: 1fr; } .create-panel { position: static; } .create-order-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .order-metrics { grid-template-columns: repeat(3, 1fr); } .operation-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .workorder-entry-menu { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .detail-grid, .order-metrics { grid-template-columns: 1fr; }
+  .create-order-grid { grid-template-columns: 1fr; }
   .schedule-run-summary-head { align-items: flex-start; flex-direction: column; }
   .task-create-head { align-items: flex-start; flex-direction: column; }
 }
