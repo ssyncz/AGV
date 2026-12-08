@@ -132,7 +132,7 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
     linear-gradient(135deg, #08281c 0%, #0b3527 46%, #04160f 100%);
   border: 1px solid rgba(163,233,195,.18);
 }
-.hero-title { margin: 6px 0 14px; font-size: 26px; line-height: 1.2; color: #f6fdf9; font-weight: 760; }
+.hero-title { margin: 6px 0 14px; font-size: 26px; line-height: 1.2; color: var(--text-on-dark); font-weight: 760; }
 
 .search-box {
   display: flex; align-items: center; gap: 10px;
@@ -141,14 +141,14 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
   box-shadow: inset 0 1px 3px rgba(0,0,0,.4);
 }
 .search-icon { color: var(--cyan); font-size: 16px; }
-.search-box input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; font-size: 13px; color: var(--text); background: transparent; }
-.search-clear { border: 0; background: rgba(255,255,255,.1); color: var(--muted); font-size: 11px; padding: 5px 10px; border-radius: 999px; cursor: pointer; }
+.search-box input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; font-size: var(--type-control); color: var(--text); background: transparent; }
+.search-clear { border: 0; background: rgba(255,255,255,.1); color: var(--muted); font-size: 12px; padding: 6px 11px; border-radius: 999px; cursor: pointer; }
 
 .hot-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.hot-label { color: var(--muted); font-size: 11px; }
+.hot-label { color: var(--muted); font-size: 12px; }
 .hot-chip {
   border: 1px solid var(--line); background: rgba(255,255,255,.07); color: var(--text-soft);
-  font-size: 11.5px; padding: 4px 11px; border-radius: 999px; cursor: pointer;
+  font-size: 12px; padding: 5px 11px; border-radius: 999px; cursor: pointer;
   transition: all 140ms ease;
 }
 .hot-chip:hover { border-color: var(--cyan); color: var(--cyan); transform: translateY(-1px); }
@@ -158,9 +158,9 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
   display: grid; gap: 2px; padding: 14px 16px;
   background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 14px;
 }
-.mini-label { color: var(--muted); font-size: 11px; }
-.mini-card strong { color: #f6fdf9; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.mini-card small { color: var(--muted); font-size: 10.5px; }
+.mini-label { color: var(--muted); font-size: 12px; }
+.mini-card strong { color: var(--text-on-dark); font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.mini-card small { color: var(--muted); font-size: 12px; }
 
 /* ---------- 主体三栏 ---------- */
 .body { display: grid; grid-template-columns: 168px minmax(0, 1fr) 250px; gap: 18px; align-items: start; }
@@ -170,14 +170,14 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
   background: var(--glass); border: 1px solid var(--line); border-radius: 14px;
   position: sticky; top: 12px;
 }
-.rail-title { color: var(--muted); font-size: 11px; letter-spacing: .1em; padding: 4px 8px 8px; }
+.rail-title { color: var(--muted); font-size: 12px; letter-spacing: .1em; padding: 4px 8px 8px; }
 .rail-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 9px 10px; border: 0; border-radius: 9px; background: transparent;
-  color: var(--text-soft); font-size: 12.5px; text-align: left; cursor: pointer;
+  color: var(--text-soft); font-size: 13.5px; text-align: left; cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
-.rail-item em { color: var(--muted); font-size: 10.5px; font-style: normal; font-variant-numeric: tabular-nums; }
+.rail-item em { color: var(--muted); font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; }
 .rail-item:hover { background: var(--nav-hover-bg); }
 .rail-item.active { background: var(--nav-active-bg); border-color: var(--nav-active-line); color: var(--nav-active-fg); font-weight: 700; }
 .rail-item.active em { color: var(--nav-active-icon); }
@@ -199,15 +199,15 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
 .card-top { display: flex; align-items: center; justify-content: space-between; }
 .card-icon {
   display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px;
-  font-size: 17px; color: #fff;
+  font-size: 17px; color: var(--text-on-dark);
   background: linear-gradient(135deg, var(--tint) 0%, color-mix(in srgb, var(--tint) 72%, #0b2a35) 100%);
   box-shadow: 0 6px 14px color-mix(in srgb, var(--tint) 28%, transparent);
 }
-.card-group { color: var(--muted); font-size: 10.5px; padding: 3px 8px; border-radius: 999px; background: var(--fill-2); }
+.card-group { color: var(--muted); font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--fill-2); }
 .card-title { margin-top: 6px; color: var(--text); font-size: 15px; font-weight: 700; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.card-hint { color: var(--tint); font-size: 11.5px; font-weight: 700; opacity: .9; }
-.card-tag { color: var(--muted); font-size: 10.5px; }
+.card-hint { color: var(--link-fg); font-size: 12.5px; font-weight: 700; opacity: 1; }
+.card-tag { color: var(--muted); font-size: 12px; }
 
 /* 每种色调：只用 --tint 一个变量，图标、箭头、光晕都跟着走 */
 .tint-blue { --tint: #6f9cff; } .tint-indigo { --tint: #8b8cf5; } .tint-rose { --tint: #ff7fa0; }
@@ -218,14 +218,14 @@ const countByGroup = (g) => (g === '全部' ? modules.length : modules.filter((m
 /* ---------- 右栏 ---------- */
 .side { display: grid; gap: 14px; }
 .side-card { padding: 14px 16px; background: var(--glass); border: 1px solid var(--line); border-radius: 14px; display: grid; gap: 8px; }
-.side-title { color: var(--text); font-size: 12.5px; font-weight: 700; }
-.quick { color: var(--link-fg); font-size: 12px; text-decoration: none; padding: 7px 9px; border-radius: 8px; background: var(--fill-2); }
+.side-title { color: var(--text); font-size: 13.5px; font-weight: 700; }
+.quick { color: var(--link-fg); font-size: 13px; text-decoration: none; padding: 9px 11px; border-radius: 8px; background: var(--fill-2); }
 .quick:hover { background: var(--accent-tint-weak); }
 
 /* ---------- 空状态 ---------- */
 .empty { display: grid; justify-items: center; gap: 6px; padding: 60px 12px; text-align: center; }
 .empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--fill-2); color: var(--muted); font-size: 20px; }
-.empty-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.empty-title { color: var(--text); font-size: 13.5px; font-weight: 700; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1280px) {
