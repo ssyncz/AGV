@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { api } from './api'
+import WuxiaIcon from './components/WuxiaIcon.vue'
 
 const route = useRoute()
 const loading = ref(true)
@@ -25,15 +26,15 @@ try {
   // Local storage may be unavailable in privacy-restricted browser contexts.
 }
 
-// 主题：深色「森林夜色」/ 浅色「晨雾」，写在 <html data-theme> 上，样式层全量走 CSS 变量
+// 在整站共用的水墨主题中切换深浅配色。
 const theme = ref(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
-const themeLabel = computed(() => (theme.value === 'dark' ? '森林夜色' : '晨雾浅色'))
+const themeLabel = computed(() => (theme.value === 'dark' ? '夜墨' : '宣纸'))
 
 function applyTheme(next) {
   theme.value = next
   document.documentElement.dataset.theme = next
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', next === 'light' ? '#eef4e9' : '#04120b')
+  if (meta) meta.setAttribute('content', next === 'light' ? '#f3efe3' : '#212622')
   // 手动切换后去掉 ?theme=，避免刷新时 URL 参数又把主题拉回去
   const url = new URL(window.location.href)
   if (url.searchParams.has('theme')) {
@@ -48,23 +49,23 @@ function toggleTheme() {
 }
 
 const navigation = [
-  { path: '/workbench', label: '工作台', icon: '◈' },
-  { path: '/dashboard', label: '生产总览', icon: '⌂' },
+  { path: '/workbench', label: '工作台', icon: 'blade' },
+  { path: '/dashboard', label: '生产总览', icon: 'fan' },
   {
     path: '/forecast',
     label: '预测与计划',
-    icon: '◒',
+    icon: 'abacus',
     legacyPaths: ['/plans'],
     tabs: [
       { path: '/forecast', label: '订单预测', step: 'forecast' },
       { path: '/forecast', label: '生产计划', step: 'plan' },
     ],
   },
-  { path: '/work-orders', label: '生产工单', icon: '▤' },
+  { path: '/work-orders', label: '生产工单', icon: 'scroll' },
   {
     path: '/dispatch',
     label: '调度执行',
-    icon: '⌁',
+    icon: 'dart',
     tabs: [
       { path: '/dispatch', label: 'AGV 调度' },
       { path: '/tasks', label: '运输任务' },
@@ -75,14 +76,15 @@ const navigation = [
   {
     path: '/equipment',
     label: '质量与设备',
-    icon: '◍',
+    icon: 'insert',
     tabs: [
       { path: '/equipment', label: '设备监测' },
       { path: '/vision', label: '物件质量检测' },
+      { path: '/tool-archive', label: '刃迹 · 刀具档案' },
     ],
   },
-  { path: '/alerts', label: '告警中心', icon: '◉' },
-  { path: '/master-data', label: '基础数据', icon: '▦' },
+  { path: '/alerts', label: '告警中心', icon: 'bell' },
+  { path: '/master-data', label: '基础数据', icon: 'book' },
 ]
 
 const currentTitle = computed(() => {
@@ -94,32 +96,6 @@ const currentTitle = computed(() => {
   if (route.path === '/work-orders' && route.query.view === 'create') return '新建生产工单'
   if (route.path === '/work-orders' && route.query.work_order) return '工单详情'
   return route.meta.title || '运营平台'
-})
-// 页头右侧那枚半透明外语词 / 眉题的后半段
-const ROUTE_EN = {
-  workbench: 'Workbench',
-  dashboard: 'Production Overview',
-  'work-orders': 'Work Orders',
-  alerts: 'Alert Center',
-  dispatch: 'AGV Dispatch',
-  tasks: 'Transport Tasks',
-  map: 'Warehouse Map',
-  plans: 'Production Plans',
-  agvs: 'AGV Fleet',
-  equipment: 'Equipment Health',
-  vision: 'Quality Inspection',
-  forecast: 'Demand Forecast',
-  'master-data': 'Master Data',
-}
-const currentEn = computed(() => {
-  if (route.path === '/equipment' && route.query.step === 'result') return 'Diagnosis Result'
-  if (route.path === '/forecast' && route.query.step === 'routes') return 'Route Configuration'
-  if (route.path === '/forecast' && route.query.step === 'result') return 'Forecast Result'
-  if (route.path === '/forecast' && route.query.step === 'plan') return 'Production Plan'
-  if (route.path === '/forecast' && route.query.step === 'schedule') return 'Production Scheduling'
-  if (route.path === '/work-orders' && route.query.view === 'create') return 'Create Work Order'
-  if (route.path === '/work-orders' && route.query.work_order) return 'Work Order Detail'
-  return ROUTE_EN[route.name] || 'Operations'
 })
 const currentNavItem = computed(() =>
   navigation.find((item) =>
@@ -145,7 +121,8 @@ function toggleSidebar() {
 }
 
 const sharedProps = computed(() => {
-  if (route.name === 'dispatch') return { tasks: tasks.value, agvs: agvs.value, nodes: mapData.value.nodes || [] }
+  if (route.name === 'workbench') return { tasks: tasks.value, loading: loading.value }
+  if (route.name === 'dispatch') return { tasks: tasks.value, agvs: agvs.value, nodes: mapData.value.nodes || [], online: online.value }
   if (route.name === 'map') return { mapData: mapData.value }
   if (route.name === 'tasks') return { tasks: tasks.value, nodes: mapData.value.nodes || [] }
   if (route.name === 'agvs') return { agvs: agvs.value }
@@ -213,12 +190,8 @@ onUnmounted(() => {
 
 <template>
   <div class="app-frame">
-    <!-- macOS 风格标题栏：红绿灯 + 当前页 · 应用名 -->
     <div class="titlebar">
-      <div class="traffic" aria-hidden="true">
-        <i class="close"></i><i class="min"></i><i class="max"></i>
-      </div>
-      <div class="titlebar-title">{{ currentTitle }} — AGV 制造运营中心</div>
+      <div class="titlebar-title">{{ currentTitle }} — 刀剑如梦</div>
       <div class="titlebar-side">
         <button
           class="theme-toggle"
@@ -242,10 +215,10 @@ onUnmounted(() => {
     <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
       <aside class="sidebar">
         <div class="brand">
-          <img class="brand-logo" src="/logo-agv.svg" alt="AGV" />
+          <img class="brand-logo" src="/dao-jian-logo.png" alt="" />
           <div class="brand-copy">
-            <div class="brand-title">制造运营中心</div>
-            <div class="brand-subtitle">Intelligent Operations</div>
+            <div class="brand-title">刀剑如梦</div>
+            <div class="brand-subtitle">刀具运维 · AGV 调度</div>
           </div>
           <button
             class="sidebar-toggle"
@@ -268,7 +241,7 @@ onUnmounted(() => {
             :title="item.label"
             :aria-label="item.label"
           >
-            <span class="nav-icon">{{ item.icon }}</span><span class="nav-text">{{ item.label }}</span>
+            <span class="nav-icon"><WuxiaIcon :name="item.icon" /></span><span class="nav-text">{{ item.label }}</span>
           </RouterLink>
         </nav>
         <div class="sidebar-foot">
@@ -283,18 +256,15 @@ onUnmounted(() => {
         <div class="main-head">
           <header class="topbar">
             <div class="page-head">
-              <div class="page-eyebrow">
-                <span class="eyebrow-dot"></span>
-                <span>{{ currentGroup }}</span>
-                <span class="eyebrow-sep">/</span>
-                <span class="eyebrow-en">{{ currentEn }}</span>
-              </div>
+              <div v-if="currentGroup !== currentTitle" class="page-eyebrow">{{ currentGroup }}</div>
               <div class="page-title-row">
                 <h1 class="page-title">{{ currentTitle }}</h1>
               </div>
             </div>
             <div class="top-actions">
-              <span class="muted small">{{ refreshing ? '正在同步...' : '数据已同步' }}</span>
+              <span class="muted small" :class="{ offline: !online && !refreshing }">
+                {{ refreshing ? '正在同步...' : online ? '数据已同步' : '数据同步失败' }}
+              </span>
               <button class="btn" :disabled="refreshing" @click="loadAll()">刷新共享数据</button>
             </div>
           </header>
@@ -305,7 +275,7 @@ onUnmounted(() => {
               :key="`${tab.path}-${tab.step || tab.label}`"
               :to="tab.step ? { path: tab.path, query: tab.step === 'forecast' ? {} : { step: tab.step } } : tab.path"
               class="section-tab"
-              :class="{ active: currentSectionTab?.path === tab.path }"
+              :class="{ active: currentSectionTab === tab }"
             >
               {{ tab.label }}
             </RouterLink>
@@ -330,17 +300,36 @@ onUnmounted(() => {
   z-index: 20;
   margin: 0 0 12px;
   background: var(--topbar-bg);
-  backdrop-filter: blur(22px) saturate(1.2);
-  -webkit-backdrop-filter: blur(22px) saturate(1.2);
 }
 
 .main-head .topbar {
-  position: static;
+  position: relative;
+  isolation: isolate;
   z-index: auto;
   margin-bottom: 0;
   min-height: 76px;
   padding: 8px 0 7px;
   align-items: center;
+}
+
+.top-actions .offline::before { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); }
+
+.main-head .topbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 1px auto;
+  width: min(48%, 390px);
+  opacity: var(--ink-wash);
+  background: url("/dao-jian-wuxia-banner.webp") 46% 82% / 900px auto no-repeat;
+  mix-blend-mode: multiply;
+  mask-image: linear-gradient(90deg, transparent, #000 65%);
+  pointer-events: none;
+}
+
+:global(html[data-theme="dark"]) .main-head .topbar::before {
+  filter: invert(1) grayscale(1);
+  mix-blend-mode: screen;
 }
 
 .section-tabs {

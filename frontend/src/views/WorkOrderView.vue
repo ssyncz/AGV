@@ -2,6 +2,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import InkPageSummary from '../components/InkPageSummary.vue'
+import InkEmptyState from '../components/InkEmptyState.vue'
+import WuxiaIcon from '../components/WuxiaIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import ActionMenu from '../components/ActionMenu.vue'
 
@@ -14,8 +17,24 @@ const master = ref({ sites: [], products: [], equipment: [] })
 const nodes = ref([])
 const timeline = ref(null)
 const loading = ref(false)
+const loadError = ref(false)
 const busy = ref('')
 const filters = reactive({ q: '', status: '', quality_status: '' })
+const orderSummary = computed(() => [
+  { label: '本页工单', value: loading.value || loadError.value ? null : orders.value.length },
+  { label: '执行中', value: countOrders('in_progress') },
+  { label: '已阻塞', value: countOrders('blocked'), warning: true },
+  { label: '已完成', value: countOrders('completed') },
+])
+const emptyTitle = computed(() => {
+  if (loading.value) return '正在读取工单…'
+  if (loadError.value) return '工单加载失败，请刷新重试'
+  return Object.values(filters).some(Boolean) ? '没有符合筛选条件的工单' : '暂无工单'
+})
+
+function countOrders(status) {
+  return loading.value || loadError.value ? null : orders.value.filter((order) => order.status === status).length
+}
 const createForm = reactive({
   title: '',
   site: '',
@@ -85,9 +104,11 @@ function backToCenter() {
 
 async function loadOrders() {
   loading.value = true
+  loadError.value = false
   try {
     orders.value = await api.workOrders(queryString())
   } catch (error) {
+    loadError.value = true
     emit('notify', { message: `工单加载失败：${error.message}`, type: 'error' })
   } finally {
     loading.value = false
@@ -267,13 +288,14 @@ onMounted(async () => {
 
 <template>
   <div class="workorder-page">
+    <InkPageSummary v-if="pageMode === 'center'" title="工单进度" icon="scroll" image="/ink-work-orders.webp" :metrics="orderSummary" class="workorder-summary" />
     <section v-if="pageMode !== 'detail'" class="workorder-entry-menu">
       <button type="button" class="workorder-mode-card" :class="{ active: pageMode === 'create' }" @click="switchWorkOrderMode('create')">
-        <span class="workorder-mode-icon">＋</span>
+        <span class="workorder-mode-icon"><WuxiaIcon name="blade" /></span>
         <span><strong>新建生产工单</strong></span>
       </button>
       <button type="button" class="workorder-mode-card" :class="{ active: pageMode === 'center' }" @click="switchWorkOrderMode('center')">
-        <span class="workorder-mode-icon">▤</span>
+        <span class="workorder-mode-icon"><WuxiaIcon name="scroll" /></span>
         <span><strong>生产工单中心</strong></span>
       </button>
     </section>
@@ -323,7 +345,7 @@ onMounted(async () => {
                   <td class="small">{{ formatTime(order.due_at) }}</td>
                   <td><RouterLink class="link-btn" :to="{ path: '/work-orders', query: { view: 'detail', work_order: order.id } }">查看</RouterLink></td>
                 </tr>
-                <tr v-if="!orders.length"><td colspan="8"><div class="empty">暂无工单</div></td></tr>
+                <tr v-if="!orders.length"><td colspan="8"><InkEmptyState image="orders" :title="emptyTitle" /></td></tr>
               </tbody>
             </table>
           </div>
@@ -398,7 +420,7 @@ onMounted(async () => {
                   <span class="event-dot"></span>
                   <div><div class="strong">{{ event.summary }}</div><div class="cell-sub">{{ event.event_type }} · {{ event.actor }} · {{ formatTime(event.created_at) }}</div></div>
                 </div>
-                <div v-if="!timeline?.events?.length" class="empty">暂无事件</div>
+                <InkEmptyState v-if="!timeline?.events?.length" image="orders" title="暂无事件" compact />
               </div>
             </section>
 
@@ -453,7 +475,7 @@ onMounted(async () => {
             <div class="schedule-run-summary-head"><div><div class="subpanel-title">尚未排程任务</div></div><span class="tag">{{ timeline.unscheduled_tasks.length }} 个</span></div>
             <div class="table-wrap"><table><thead><tr><th>任务</th><th>工序</th><th>路线</th><th>状态</th></tr></thead><tbody><tr v-for="task in timeline.unscheduled_tasks" :key="task.id"><td class="mono">{{ task.task_no }}</td><td>{{ task.operation_step_name || '--' }}</td><td>{{ task.pickup_node_detail?.code }} → {{ task.dropoff_node_detail?.code }}</td><td><StatusBadge :status="task.status" :label="task.status_display" /></td></tr></tbody></table></div>
           </div>
-          <div v-if="!timeline?.schedule_runs?.length && !timeline?.unscheduled_tasks?.length" class="empty mt-16">暂无运输任务</div>
+          <InkEmptyState v-if="!timeline?.schedule_runs?.length && !timeline?.unscheduled_tasks?.length" class="mt-16" image="dispatch" title="暂无运输任务" compact />
 
           <div class="detail-grid mt-16">
             <section class="subpanel">
@@ -463,7 +485,7 @@ onMounted(async () => {
                 <span class="quality-pill" :class="`quality-${record.quality_result}`">{{ record.quality_result_display }}</span>
                 <span class="cell-sub">{{ formatTime(record.created_at) }}</span>
               </div>
-              <div v-if="!timeline?.vision_records?.length" class="empty">暂无质量检测记录</div>
+              <InkEmptyState v-if="!timeline?.vision_records?.length" image="inspection" title="暂无质量检测记录" compact />
               <RouterLink class="link-btn mt-12" to="/vision">前往视觉质检</RouterLink>
             </section>
             <section class="subpanel">
@@ -472,7 +494,7 @@ onMounted(async () => {
                 <span>{{ record.equipment_code }} · {{ record.state_display }}</span>
                 <span class="cell-sub">{{ formatTime(record.created_at) }}</span>
               </div>
-              <div v-if="!timeline?.equipment_diagnoses?.length" class="empty">暂无设备诊断记录</div>
+              <InkEmptyState v-if="!timeline?.equipment_diagnoses?.length" image="inspection" title="暂无设备诊断记录" compact />
               <RouterLink class="link-btn mt-12" to="/equipment">前往设备监测</RouterLink>
             </section>
           </div>
@@ -485,11 +507,12 @@ onMounted(async () => {
 <style scoped>
 .workorder-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
 .workorder-page { display: grid; gap: 14px; }
+.workorder-summary { margin-bottom: 0; }
 .workorder-entry-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .workorder-mode-card { display: flex; align-items: center; gap: 13px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--glass); color: inherit; text-align: left; box-shadow: var(--shadow); backdrop-filter: blur(14px); transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-mode-card:hover { border-color: var(--accent-line); background: var(--card-bg); transform: translateY(-1px); }
-.workorder-mode-card.active { border-color: rgba(47,214,195,.55); background: linear-gradient(180deg, rgba(47,214,195,.2), rgba(47,214,195,.07)); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(47,214,195,.18), var(--shadow); }
-.workorder-mode-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; background: rgba(47,214,195,.16); border: 1px solid rgba(47,214,195,.28); color: var(--cyan); font-size: 19px; font-weight: 800; }
+.workorder-mode-card.active { border-color: var(--accent-line); background: var(--accent-tint-weak); }
+.workorder-mode-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; background: var(--fill-2); border: 1px solid var(--line); color: var(--cyan); font-size: 19px; font-weight: 800; }
 .workorder-mode-card > span:last-child { display: grid; gap: 4px; }
 .workorder-mode-card strong { color: var(--text); font-size: 13.5px; }
 .workorder-create-layout { display: block; }
@@ -540,7 +563,7 @@ onMounted(async () => {
 .event-row { position: relative; display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 0 0 14px; }
 .event-row::before { content: ""; position: absolute; top: 8px; bottom: 0; left: 4px; width: 1px; background: var(--line); }
 .event-row:last-child::before { display: none; }
-.event-dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 4px rgba(47,214,195,.14), 0 0 10px rgba(47,214,195,.5); }
+.event-dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 3px var(--accent-tint-weak); }
 .linked-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--row-line); font-size: 11px; }
 .linked-row:last-child { border-bottom: 0; }
 .text-danger { color: var(--red); font-weight: 650; }

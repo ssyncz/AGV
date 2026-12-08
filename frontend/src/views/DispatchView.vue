@@ -2,11 +2,14 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
+import InkPageSummary from '../components/InkPageSummary.vue'
+import InkEmptyState from '../components/InkEmptyState.vue'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
   agvs: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
+  online: Boolean,
 })
 const emit = defineEmits(['refresh', 'notify'])
 
@@ -28,6 +31,11 @@ const mode = ref('single')
 const showCreate = ref(false)
 
 const selection = computed(() => (mode.value === 'single' ? singleSelection.value : batchSelection.value))
+const dispatchSummary = computed(() => [
+  { label: '待调度任务', value: props.online ? pendingTasks.value.length : null },
+  { label: '空闲 AGV', value: props.online ? idleAgvs.value.length : null },
+  { label: '已选任务', value: selection.value.length },
+])
 function isSelected(task) {
   return selection.value.includes(task.id)
 }
@@ -130,6 +138,7 @@ async function createTask() {
 
 <template>
   <div class="grid dispatch-grid">
+    <InkPageSummary title="调度概况" icon="dart" image="/ink-dispatch.webp" :metrics="dispatchSummary" class="dispatch-summary" />
     <section class="panel">
       <div class="panel-head">
         <div>
@@ -159,7 +168,7 @@ async function createTask() {
             <span class="tag">{{ task.pickup_node_detail?.code }} → {{ task.dropoff_node_detail?.code }}</span>
             <span :class="`priority-${task.priority}`">P{{ task.priority }}</span>
           </label>
-          <div v-if="!pendingTasks.length" class="empty">暂无待调度任务</div>
+          <InkEmptyState v-if="!pendingTasks.length" image="dispatch" :title="online ? '暂无待调度任务' : '暂无法读取调度任务'" />
         </div>
 
         <div v-if="mode === 'single'" class="field mt-16">
@@ -216,6 +225,7 @@ async function createTask() {
 <style scoped>
 /* 调度页只保留一个主面板：单台/多台用分段切换，任务列表整行铺满 */
 .dispatch-grid { grid-template-columns: minmax(0, 1fr); }
+.dispatch-summary { margin-bottom: 0; }
 .dispatch-grid .panel { grid-column: 1 / -1; }
 .dispatch-grid .task-select-list { max-height: 320px; }
 </style>
