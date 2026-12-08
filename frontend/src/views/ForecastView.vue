@@ -846,12 +846,12 @@ onUnmounted(() => {
   border-radius: 10px;
   color: var(--text-soft);
   background: var(--fill-1);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 .forecast-next-row .btn { flex: 0 0 auto; }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
 .forecast-divider { stroke: var(--chart-divider); stroke-width: 1; stroke-dasharray: 4 5; }
-.forecast-axis { display: flex; justify-content: space-between; padding: 6px 42px 0; color: var(--muted); font-size: 10px; }
+.forecast-axis { display: flex; justify-content: space-between; padding: 6px 42px 0; color: var(--muted); font-size: 12px; }
 .production-chain-grid {
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   align-items: stretch;
@@ -887,13 +887,13 @@ onUnmounted(() => {
   background: var(--fill-1);
 }
 .route-config-entry > div { display: grid; gap: 3px; }
-.route-config-entry strong { color: var(--text); font-size: 12.5px; }
-.route-config-entry span { color: var(--muted); font-size: 11px; }
+.route-config-entry strong { color: var(--text); font-size: 13.5px; }
+.route-config-entry span { color: var(--muted); font-size: 12px; }
 .route-config-page > .panel-body { padding: 16px 18px 18px; }
 .route-page-summary {
   display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px;
-  color: var(--text-soft); background: var(--fill-1); font-size: 11.5px;
+  color: var(--text-soft); background: var(--fill-1); font-size: 12.5px;
 }
 .route-page-summary strong { color: var(--text); font-size: 14px; }
 .route-config-page-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -906,9 +906,9 @@ onUnmounted(() => {
 .deadline-option { display: flex; gap: 10px; align-items: flex-start; padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); cursor: pointer; }
 .deadline-option input { margin-top: 2px; accent-color: var(--cyan); }
 .deadline-option span { display: flex; flex-direction: column; gap: 3px; }
-.deadline-option small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.deadline-option small { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .route-mode-switch { display: inline-flex; width: fit-content; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--track-bg-deep); }
-.route-mode-switch button { padding: 7px 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 650; }
+.route-mode-switch button { padding: 8px 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 650; }
 .route-mode-switch button.active { color: var(--on-accent); background: var(--cyan); box-shadow: 0 3px 10px rgba(47,214,195,.28); font-weight: 700; }
 .route-editor-field { gap: 10px; }
 .route-editor-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
@@ -916,7 +916,7 @@ onUnmounted(() => {
 .route-editor-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
 .route-edit-list { display: grid; gap: 10px; margin-top: 4px; }
 .route-edit-card { padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1); }
-.route-edit-card-head { display: flex; justify-content: space-between; margin-bottom: 9px; font-size: 11px; }
+.route-edit-card-head { display: flex; justify-content: space-between; margin-bottom: 9px; font-size: 12px; }
 .route-edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .link-btn.danger { color: var(--red); }
 @media (max-width: 980px) {

@@ -15,7 +15,11 @@ const FEATURES = [
   { key: 'tool_wear', label: '刀具磨损', threshold: 0.78, color: '#9b6fd6' },
 ]
 const STATE_LABELS = { normal: '正常', worn: '磨损', fault: '故障' }
-const STATE_COLORS = { normal: '#3fa877', worn: '#c99a2e', fault: '#d0524a' }
+const STATE_COLORS = {
+  normal: 'var(--ok-fg)',
+  worn: 'var(--warn-fg)',
+  fault: 'var(--danger-fg)',
+}
 
 const tools = ref([])
 const nextTaskMinutes = ref(90)
@@ -781,9 +785,9 @@ onUnmounted(() => {
 .tool-card { padding: 14px 16px; display: grid; gap: 12px; }
 .tool-card-off { opacity: 0.62; }
 .tool-card-off .progress-bar { background: var(--faint); }
-.tool-summary { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-soft); }
+.tool-summary { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-soft); }
 .tool-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.tool-wear-labels { display: flex; align-items: baseline; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.tool-wear-labels { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
 .tool-wear-labels strong { font-size: 15px; color: var(--text); }
 .tool-wear-labels .danger, .tag.danger { color: var(--danger-fg); }
 .progress-track { position: relative; margin-top: 6px; }
@@ -791,11 +795,11 @@ onUnmounted(() => {
 .tool-threshold { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-soft); opacity: 0.65; border-radius: 2px; }
 .tool-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tool-metrics div { display: grid; gap: 2px; }
-.tool-metrics span { font-size: 10.5px; color: var(--muted); }
-.tool-metrics strong { font-size: 12.5px; }
-.tool-reasons { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-soft); font-size: 12px; }
+.tool-metrics span { font-size: 12px; color: var(--muted); }
+.tool-metrics strong { font-size: 13.5px; }
+.tool-reasons { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-soft); font-size: 13px; }
 .inline-field { white-space: nowrap; }
-.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .input-sm { width: 76px; padding: 5px 8px; }
 .equipment-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
 .diagnosis-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -804,7 +808,7 @@ onUnmounted(() => {
 .equipment-chart { width: 100%; min-height: 250px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
 .state-bars { display: grid; gap: 9px; }
-.state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: 11px; }
+.state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: 12px; }
 @media (max-width: 980px) {
   .equipment-grid { grid-template-columns: minmax(0, 1fr); }
   .diagnosis-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -816,12 +820,12 @@ onUnmounted(() => {
 /* ---- 磨损（worn）预警卡片 ---- */
 .worn-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--fill-1); display: grid; gap: 9px; }
 .worn-card.alarm { border-color: var(--tint-red-line); background: color-mix(in srgb, var(--red) 9%, transparent); }
-.worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .worn-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(85, 224, 140, 0.16), 0 0 10px rgba(85, 224, 140, 0.5); }
 .worn-lamp.on { background: var(--red); box-shadow: 0 0 0 3px rgba(255, 122, 114, 0.2), 0 0 12px rgba(255, 122, 114, 0.55); animation: worn-blink 1.2s infinite; }
-.worn-state { font-size: 11px; color: var(--green); }
+.worn-state { font-size: 12px; color: var(--green); }
 .worn-state.on { color: var(--red); font-weight: 600; }
-.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: 12px; color: var(--text-soft); }
+.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: 13px; color: var(--text-soft); }
 .worn-track { position: relative; height: 10px; border-radius: 6px; background: var(--track-bg); overflow: hidden; }
 .worn-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #55e08c, #f3c04b 60%, #ff7a72); transition: width .3s ease; }
 .worn-threshold-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-soft); opacity: .55; }
@@ -831,13 +835,13 @@ onUnmounted(() => {
 /* ---- 无监督异常（PyOD ECOD）卡片 ---- */
 .anomaly-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--fill-1); display: grid; gap: 9px; }
 .anomaly-card.alarm { border-color: var(--tint-amber-line); background: color-mix(in srgb, var(--amber) 9%, transparent); }
-.anomaly-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.anomaly-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .anomaly-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(85, 224, 140, 0.16), 0 0 10px rgba(85, 224, 140, 0.5); }
 .anomaly-lamp.on { background: var(--amber); box-shadow: 0 0 0 3px rgba(243, 192, 75, 0.2), 0 0 12px rgba(243, 192, 75, 0.5); }
-.anomaly-state { font-size: 11px; color: var(--green); }
+.anomaly-state { font-size: 12px; color: var(--green); }
 .anomaly-state.on { color: var(--amber); font-weight: 600; }
 .anomaly-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.anomaly-grid > div { display: grid; gap: 2px; font-size: 12px; }
+.anomaly-grid > div { display: grid; gap: 2px; font-size: 13px; }
 .anomaly-grid strong { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 980px) { .anomaly-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .inline-field .select { width: 150px; }

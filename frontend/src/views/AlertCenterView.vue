@@ -94,7 +94,7 @@ onMounted(load)
 
 <style scoped>
 .toolbar-right { display: flex; gap: 8px; flex-wrap: wrap; }
-.severity-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 10px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
+.severity-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 12px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
 .severity-critical { color: var(--danger-fg); background: var(--tint-red); border-color: var(--tint-red-line); }
 .severity-warning { color: var(--warn-fg); background: var(--tint-amber); border-color: var(--tint-amber-line); }
 .severity-info { color: var(--info-fg); background: var(--tint-blue); border-color: var(--tint-blue-line); }

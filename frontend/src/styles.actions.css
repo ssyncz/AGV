@@ -33,7 +33,7 @@
 /* 「更多」下拉 */
 .action-menu { position: relative; display: inline-flex; }
 .action-menu-trigger { gap: 4px; }
-.action-menu-caret { font-size: 11px; line-height: 1; opacity: 0.7; margin-left: 2px; }
+.action-menu-caret { font-size: var(--type-caption); line-height: 1; opacity: 0.7; margin-left: 2px; }
 .action-menu.open .action-menu-trigger {
   color: var(--text);
   border-color: var(--btn-hover-line);
@@ -68,7 +68,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--text-soft);
-  font-size: 12px;
+  font-size: var(--type-label);
   text-align: left;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
@@ -101,7 +101,7 @@ html[data-theme="light"] .action-menu-list {
   border: 0;
   background: transparent;
   color: var(--text-soft);
-  font-size: 11.5px;
+  font-size: var(--type-caption);
   cursor: pointer;
 }
 .disclosure-head:hover { color: var(--text); }
@@ -124,19 +124,19 @@ html[data-theme="light"] .action-menu-list {
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-caption);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
 .segmented button:hover { color: var(--text-soft); }
 .segmented button.active {
-  color: #04170d;
+  color: var(--text-on-light);
   background: var(--cyan);
   font-weight: 650;
 }
-html[data-theme="light"] .segmented button.active { color: #04170d; }
+html[data-theme="light"] .segmented button.active { color: var(--text-on-dark); }
 
 /* 业务类型徽标：换刀配送 / 旧刀回收 */
-.biz-tag { margin-left: 6px; font-size: 10px; }
-.biz-tag.tool_change { color: #4ec9a8; border-color: rgba(78, 201, 168, 0.5); }
-.biz-tag.tool_return { color: #d6a85c; border-color: rgba(214, 168, 92, 0.5); }
+.biz-tag { margin-left: 6px; font-size: 12px; }
+.biz-tag.tool_change { color: var(--ok-fg); border-color: var(--tint-green-line); }
+.biz-tag.tool_return { color: var(--warn-fg); border-color: var(--tint-amber-line); }
