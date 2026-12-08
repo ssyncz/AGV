@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
@@ -238,7 +239,7 @@ async function runAction(task, action) {
           </div>
         </RouterLink>
       </div>
-      <div v-else class="empty">暂无运输任务</div>
+      <InkEmptyState v-else image="dispatch" title="暂无运输任务" />
     </div>
   </section>
 
@@ -333,7 +334,7 @@ async function runAction(task, action) {
           </div>
         </section>
       </div>
-      <div v-else class="empty mt-16">该筛选条件下没有运输任务</div>
+      <InkEmptyState v-else class="mt-16" image="dispatch" title="该筛选条件下没有运输任务" />
     </div>
   </section>
 </template>
@@ -341,7 +342,7 @@ async function runAction(task, action) {
 <style scoped>
 .workorder-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .workorder-entry { display: grid; gap: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
-.workorder-entry:hover { border-color: rgba(47,214,195,.42); background: var(--fill-2); transform: translateY(-1px); }
+.workorder-entry:hover { border-color: var(--accent-line); background: var(--fill-2); transform: translateY(-1px); }
 .workorder-entry-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .workorder-entry-no { color: var(--text); font-size: 14px; font-weight: 800; }
 .workorder-entry-arrow { color: var(--cyan); font-size: 21px; line-height: 1; }

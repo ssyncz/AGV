@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api'
@@ -77,7 +78,7 @@ onMounted(load)
               <td class="small">{{ formatTime(plan.created_at) }}</td>
               <td><div class="table-actions"><button v-if="plan.pending_task_count > 0 && !['completed', 'cancelled'].includes(plan.status)" class="btn btn-sm btn-primary" :disabled="busy === `${plan.id}-schedule`" @click="schedule(plan)">{{ plan.status === 'planned' ? '联合排程' : '继续排程待处理任务' }}</button><button v-if="!['completed', 'cancelled'].includes(plan.status)" class="btn btn-sm btn-danger" :disabled="busy === `${plan.id}-cancel`" @click="cancel(plan)">取消</button></div></td>
             </tr>
-            <tr v-if="!plans.length"><td colspan="8"><div class="empty">暂无生产计划</div></td></tr>
+            <tr v-if="!plans.length"><td colspan="8"><InkEmptyState image="forecast" :title="loading ? '正在读取生产计划…' : '暂无生产计划'" /></td></tr>
           </tbody>
         </table>
       </div>

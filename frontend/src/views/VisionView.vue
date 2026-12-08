@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
@@ -516,7 +517,7 @@ onUnmounted(() => {
                       <td class="mono">{{ (item.bbox || []).join(', ') }}</td>
                       <td>{{ Math.round(item.area || 0) }}</td>
                     </tr>
-                    <tr v-if="!(result.objects || []).length"><td colspan="5"><div class="empty">未检出缺陷</div></td></tr>
+                    <tr v-if="!(result.objects || []).length"><td colspan="5"><InkEmptyState image="inspection" title="未检出缺陷" compact /></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -547,7 +548,7 @@ onUnmounted(() => {
                       <td>{{ item.area }}</td>
                       <td>{{ item.vertices }}</td>
                     </tr>
-                    <tr v-if="!objects.length"><td colspan="6"><div class="empty">未识别到工件</div></td></tr>
+                    <tr v-if="!objects.length"><td colspan="6"><InkEmptyState image="inspection" title="未识别到工件" compact /></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -591,7 +592,7 @@ onUnmounted(() => {
                 <td class="small">{{ formatTime(record.created_at) }}</td>
                 <td><button class="btn btn-sm btn-danger" @click="removeRecord(record)">删除</button></td>
               </tr>
-              <tr v-if="!records.length"><td colspan="12"><div class="empty">暂无检测记录</div></td></tr>
+              <tr v-if="!records.length"><td colspan="12"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取检测记录…' : '暂无检测记录'" /></td></tr>
             </tbody>
           </table>
         </div>
