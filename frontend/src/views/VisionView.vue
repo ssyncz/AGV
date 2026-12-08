@@ -611,7 +611,7 @@ onUnmounted(() => {
 .vision-placeholder {
   height: 240px; display: flex; align-items: center; justify-content: center;
   border: 1px dashed var(--line-strong); border-radius: 10px;
-  color: var(--muted); font-size: 12px;
+  color: var(--muted); font-size: 13px;
 }
 .vision-thumb {
   width: 66px; height: 44px; object-fit: cover; border-radius: 6px;
@@ -623,6 +623,6 @@ onUnmounted(() => {
 .btn { white-space: nowrap; }
 
 /* ---- 缺陷识别 top-3 概率条 ---- */
-.defect-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 12px; margin-bottom: 7px; }
+.defect-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 .defect-bar-label { color: var(--text-soft); }
 </style>

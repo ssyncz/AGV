@@ -371,7 +371,7 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 650;
   white-space: nowrap;
   text-decoration: none;
@@ -396,9 +396,10 @@ onUnmounted(() => {
 }
 
 .sidebar-nav .nav-item {
-  min-height: 44px;
-  padding: 9px 11px;
-  font-size: 13.5px;
+  min-height: 48px;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .sidebar-nav .nav-icon {
@@ -409,13 +410,18 @@ onUnmounted(() => {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--fill-1);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .sidebar-nav .nav-item.active .nav-icon,
 .sidebar-nav .nav-item.router-link-active .nav-icon {
   border-color: var(--nav-active-line);
   background: var(--nav-active-bg);
+}
+
+.sidebar-nav .nav-item.active,
+.sidebar-nav .nav-item.router-link-active {
+  font-weight: 700;
 }
 
 .sidebar-toggle {

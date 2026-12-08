@@ -206,7 +206,7 @@ onUnmounted(() => clearInterval(timer))
 }
 .status-item:last-child { border-right: 0; }
 .status-item:hover { background: var(--row-hover); }
-.status-label { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.status-label { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .status-item strong {
   color: var(--text);
   font-size: 19px;
@@ -214,7 +214,7 @@ onUnmounted(() => clearInterval(timer))
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-.status-item em { color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; }
+.status-item em { color: var(--muted); font-size: var(--type-caption); font-style: normal; font-weight: 500; }
 
 /* ---------- 两栏区域：高度跟随内容，空状态不再撑成大白块 ---------- */
 .command-grid { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); align-items: start; }
@@ -227,8 +227,8 @@ onUnmounted(() => clearInterval(timer))
 .alert-card.severity-critical { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
 .alert-card-main { min-width: 0; }
 .alert-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.alert-source { color: var(--cyan); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: 12px; line-height: 1.5; }
+.alert-source { color: var(--cyan); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: 13px; line-height: 1.55; }
 .alert-actions { display: flex; align-items: flex-start; gap: 6px; }
 
 /* ---------- 事件时间线 ---------- */
@@ -258,7 +258,7 @@ onUnmounted(() => clearInterval(timer))
   font-size: 18px;
 }
 .empty-icon.ok { background: var(--tint-green); color: var(--green); }
-.empty-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.empty-title { color: var(--text); font-size: var(--type-label); font-weight: 700; }
 .empty .btn { margin-top: 6px; }
 
 /* ---------- 表格与标签 ---------- */
