@@ -42,6 +42,17 @@ function unwrap(data) {
   return Array.isArray(data) ? data : (data?.results || [])
 }
 
+async function readAll(path) {
+  const endpoint = path.split('?')[0]
+  const rows = []
+  while (path) {
+    const page = await request(path)
+    rows.push(...unwrap(page))
+    path = page?.next ? endpoint + new URL(page.next, window.location.origin).search : ''
+  }
+  return rows
+}
+
 // DRF 的 detail 有时是字符串，有时是字段校验对象或数组，统一转成可读文本。
 function detailOf(data) {
   const detail = data?.detail ?? data?.message
@@ -171,6 +182,15 @@ export const api = {
     request(`/equipment/records/${id}/`, { method: 'DELETE' }),
   // 刀具与换刀闭环
   equipmentTools: () => request('/equipment/tools/').then(unwrap),
+  toolArchive: async () => {
+    const [tools, changes, deliveries, returns] = await Promise.all([
+      readAll('/equipment/tools/'),
+      readAll('/equipment/tool-changes/'),
+      readAll('/tasks/?search=TC-'),
+      readAll('/tasks/?search=RT-'),
+    ])
+    return { tools, changes, tasks: [...deliveries, ...returns] }
+  },
   toolAdvice: (id, nextTaskMinutes = 90) =>
     request(`/equipment/tools/${id}/advice/`, {
       method: 'POST',

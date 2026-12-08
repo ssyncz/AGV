@@ -1,15 +1,97 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
+from .arima import fit_arima
 from .models import DemandForecastRun
-from .services import _evaluate_model, forecast_demand, generate_order_series
+from .services import _evaluate_arima, _evaluate_model, _tune_model, forecast_demand, generate_order_series
+
+
+class ArimaWorkflowTests(SimpleTestCase):
+    def test_second_difference_is_restored_to_original_scale(self):
+        values = 100.0 + np.arange(120) ** 2
+        prediction, params, diagnostics = fit_arima(values, 2, 1)
+
+        self.assertEqual(params["order"], [0, 2, 0])
+        self.assertEqual([step["d"] for step in diagnostics["stationarity"]], [0, 1, 2])
+        self.assertEqual(diagnostics["status"], "constant")
+        np.testing.assert_array_equal(prediction, 100.0 + np.arange(120, 122) ** 2)
+
+    def test_white_noise_uses_the_mean_without_fitting_arma_terms(self):
+        values = 100.0 + np.random.default_rng(17).normal(size=120)
+        prediction, params, diagnostics = fit_arima(values, 2, 1)
+
+        self.assertEqual(params["order"], [0, 0, 0])
+        self.assertEqual(diagnostics["status"], "white_noise")
+        self.assertEqual(diagnostics["candidates_tried"], 0)
+        np.testing.assert_allclose(prediction, values.mean())
+
+    def test_serially_correlated_series_selects_a_fit_with_clean_residuals(self):
+        values = np.zeros(120)
+        innovations = np.random.default_rng(42).normal(size=len(values))
+        for index in range(1, len(values)):
+            values[index] = 0.75 * values[index - 1] + innovations[index]
+
+        _, params, diagnostics = fit_arima(100.0 + values, 2, 1)
+
+        self.assertEqual(params["order"][1], 0)
+        self.assertGreater(params["order"][0] + params["order"][2], 0)
+        self.assertEqual(diagnostics["series_test"]["status"], "correlated")
+        self.assertEqual(diagnostics["residual_test"]["status"], "not_rejected")
+        self.assertGreater(diagnostics["candidates_passed"], 0)
+
+    def test_backtests_fit_each_prefix_and_refit_on_full_history(self):
+        values = np.arange(60, dtype=float)
+        dates = pd.date_range("2025-01-31", periods=len(values), freq=pd.offsets.MonthEnd())
+
+        def fit(train, horizon, period):
+            return np.repeat(train[-1], horizon), {"order": [0, 1, 0]}, {"status": "white_noise"}
+
+        with patch("DemandForecast.services.fit_arima", side_effect=fit) as predict:
+            metrics, _, future_dates, _ = _evaluate_arima(values, dates, 2, 4, 12)
+
+        self.assertEqual([len(call.args[0]) for call in predict.call_args_list], [54, 56, 58, 60])
+        self.assertEqual(len(metrics["fold_metrics"]), 3)
+        self.assertTrue(np.all(future_dates.is_month_end))
+
+    def test_auto_excludes_arima_when_residuals_are_correlated(self):
+        history = generate_order_series(days=40)
+        params = {"order": [1, 0, 0]}
+        metrics = {"rmse": 0.0, "mape": 0.0, "params": params, "diagnostics": {"status": "residuals_correlated", "frequency": "D"}}
+        future = pd.date_range("2025-02-10", periods=2, freq="D")
+
+        with (
+            patch("DemandForecast.services.ALL_MODELS", ("arima", "moving_average")),
+            patch("DemandForecast.services._evaluate_arima", return_value=(metrics, np.ones(2), future, 7)),
+        ):
+            result = forecast_demand(history, horizon=2)
+
+        self.assertEqual(result["selected_model"], "moving_average")
+        self.assertIn("selection_warning", result["candidate_metrics"]["arima"])
 
 
 class RollingBacktestTests(SimpleTestCase):
+    def test_tuning_skips_remaining_fits_only_when_rmse_cannot_tie(self):
+        candidates = [{"window": window} for window in (1, 2, 3)]
+        values = np.array([10.0, 10.0, 1.0, 10.0])
+        predictions = {(1, 2): 2.0, (1, 3): 10.0, (2, 2): 5.0, (3, 2): 1.0, (3, 3): 11.0}
+
+        def fit(start, params):
+            return np.array([predictions[params["window"], start]])
+
+        predict = Mock(side_effect=fit)
+        with patch(
+            "DemandForecast.services._model_parameter_candidates", return_value=candidates,
+        ):
+            params, metrics = _tune_model("moving_average", [2, 3], values, 7, "D", 1, predict)
+
+        self.assertEqual(params, {"window": 3})
+        self.assertEqual(metrics["mape"], 5.0)
+        self.assertEqual(predict.call_count, 5)
+
     def test_scoring_windows_do_not_choose_their_own_parameters(self):
         values = np.array([1.0] * 24 + [10.0] * 6)
         dates = pd.date_range("2025-01-01", periods=len(values), freq="D")
@@ -46,7 +128,10 @@ class ForecastServiceTests(TestCase):
         result = forecast_demand(generate_order_series(days=120), horizon=7, model="auto")
         self.assertIn(result["selected_model"], {"moving_average", "holt_winters", "arima"})
         self.assertTrue(result["candidate_metrics"])
-        self.assertEqual(result["tuning"]["strategy"], "nested_rolling_origin")
+        self.assertEqual(
+            result["tuning"]["strategy"],
+            "rolling_origin" if result["selected_model"] == "arima" else "nested_rolling_origin",
+        )
         winning_metrics = result["candidate_metrics"][result["selected_model"]]
         self.assertEqual(len(winning_metrics["fold_metrics"]), 3)
         self.assertEqual(winning_metrics["params"], result["selected_params"])
@@ -88,6 +173,52 @@ class ForecastApiTests(TestCase):
             **self.host,
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_arima_returns_and_persists_diagnostics(self):
+        history = [{**item, "order_count": 72} for item in generate_order_series(days=40)]
+        response = self.client.post(
+            "/api/v1/forecast/predict/", {"model": "arima", "horizon": 3, "history": history},
+            format="json", **self.host,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        inspection = response.data["candidate_metrics"]["arima"]["diagnostics"]
+        self.assertEqual(inspection["status"], "constant")
+        run = DemandForecastRun.objects.get(pk=response.data["record_id"])
+        self.assertEqual(run.metrics["arima"]["diagnostics"], inspection)
+
+    def test_arima_rejects_a_missing_period(self):
+        history = generate_order_series(days=40)
+        del history[15]
+        response = self.client.post(
+            "/api/v1/forecast/predict/", {"model": "arima", "horizon": 3, "history": history},
+            format="json", **self.host,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("等间隔", response.data["detail"])
+
+    def test_repeated_dataset_prediction_reuses_result_and_saves_each_run(self):
+        initial = generate_order_series(days=32)
+        updated = [*initial[:-1], {**initial[-1], "order_count": 321}]
+        payload = {"horizon": 3, "model": "moving_average"}
+
+        with (
+            patch("DemandForecast.views.load_series", side_effect=[initial, initial, updated]),
+            patch("DemandForecast.views.forecast_demand", wraps=forecast_demand) as calculate,
+        ):
+            first, second, third = (
+                self.client.post("/api/forecast/predict/", payload, format="json", **self.host)
+                for _ in range(3)
+            )
+
+        self.assertEqual([response.status_code for response in (first, second, third)], [200, 200, 200])
+        self.assertEqual(calculate.call_count, 2)
+        self.assertEqual(first.data["forecast"], second.data["forecast"])
+        self.assertEqual(third.data["history"][-1]["order_count"], 321)
+        run_ids = {response.data["record_id"] for response in (first, second, third)}
+        self.assertEqual(len(run_ids), 3)
+        self.assertEqual(DemandForecastRun.objects.filter(id__in=run_ids).count(), 3)
 
 
 class ForecastModelNameTests(TestCase):

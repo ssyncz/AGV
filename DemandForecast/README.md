@@ -13,12 +13,12 @@ CSV 或 JSON 序列必须包含：
 
 1. 移动平均比较普通窗口和同相位季节窗口。
 2. Holt-Winters 比较加法或乘法趋势、季节项和阻尼，平滑系数由 statsmodels 优化。
-3. ARIMA/SARIMA 在调参的首个训练前缀上用 ADF 判定差分阶数，再搜索非季节阶数和季节阶数。日频可搜索 7 日季节项，SARIMA 搜索的季节周期上限为 12 期。
+3. ARIMA/SARIMA 先检查日期频率，用 ADF 逐次检验原序列和差分后的序列，常规差分最高两次。对平稳序列执行 Ljung–Box 检验，未检出显著自相关时采用均值或差分漂移预测。其余序列在有限范围内搜索 AR/MA 阶数，使用 Ljung–Box 检验拟合残差。优先采用检验通过且 AIC 最低的候选。日频可搜索周期为 7 天的季节项。
 4. LightGBM 保留日历与滞后特征及递推方式，比较树数、学习率和叶节点数。
 
-自动模式按当前数据集和请求的预测期数选型。使用最后三个互不重叠的窗口评分，每个窗口的参数仅使用它之前的三个滚动窗口选择。候选模型比较合并评分窗口后的 RMSE，平分时比较 MAPE。评分完成后，用最近三个已观测窗口重新选择未来预测参数，并用完整历史拟合采用的模型。短历史会缩短评分窗口，接口返回实际的 `validation_horizon`。
+自动模式使用最后三个互不重叠的窗口评分。ARIMA 在每个评分窗口开始前重新执行完整诊断。其他模型使用评分窗口之前的三个滚动窗口选参数。候选模型按合并后的 RMSE 排序，平分时比较 MAPE。ARIMA 在全部历史上重新建模后，残差仍检出自相关或无法检验时，自动模式跳过该候选，手动模式返回标注为参考的预测。短历史会缩短评分窗口，接口返回实际的 `validation_horizon`。
 
-`candidate_metrics` 包含各模型的评分指标、每折实际使用的参数与指标（`fold_metrics`），以及用于预测未来的参数（`params`、`param_label`）。`selected_params` 是实际采用模型的未来预测参数。
+`candidate_metrics` 包含各模型的评分指标、每折实际使用的参数与指标（`fold_metrics`），以及用于预测未来的参数（`params`、`param_label`）。`candidate_metrics.arima.diagnostics` 保存全量拟合的 ADF 记录、序列和残差检验结果、滞后阶数及候选计数。`selected_params` 是实际采用模型的未来预测参数。ARIMA 需要等间隔日期，缺期的序列需要先补齐。
 
 ## 接口
 
@@ -64,9 +64,11 @@ POST /api/production-plans/generate/
 
 上传 CSV 时使用 multipart 字段 `file`，并同时提交 `horizon` 和 `model`。
 
-## 数据集与 14 期预测基准
+## 数据集与历史 14 期预测基准
 
 页面支持选择 Online Retail 真实日订单、门店商品日销量、内置合成订单或上传 CSV。`datasets/forecast/` 下至少含 30 条有效日期观测的订单 CSV 也会出现在数据集列表内。未指定输入时，API 使用内置合成订单。现有 `datasets/m3/` 是三个月横截面数据，无法构成满足历史要求的订单时间序列。
+
+下表记录加入 ARIMA 残差筛选前的基准。新版实测 Online Retail 的 ARIMA RMSE 为 22.7471，完整历史拟合的 Ljung–Box p 值为 0.2369。
 
 | 数据集 | 移动平均 RMSE | Holt-Winters RMSE | ARIMA/SARIMA RMSE | LightGBM RMSE | 默认模型及未来预测参数 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -74,4 +76,4 @@ POST /api/production-plans/generate/
 | 内置合成订单（240 天，种子 42） | 8.766 | 8.693 | 9.128 | **7.010** | LightGBM，700 棵树、学习率 0.04、31 叶 |
 | 门店商品日销量（1,826 天） | 5,259.881 | 2,672.863 | 2,856.416 | **759.746** | LightGBM，500 棵树、学习率 0.06、15 叶 |
 
-默认模型随输入和预测期数重新计算。可向 `/api/forecast/predict/` 提交 `{"series": "online_retail_daily", "horizon": 14, "model": "auto"}` 复现 Online Retail 结果。合成序列使用 `"series": "synthetic"`，门店商品日销量使用 `"series": "store_item_sales_daily"`。各数据集的指标单位随目标量变化。逐模型指标见[数据集说明](../datasets/forecast/README.md)。
+默认模型随输入和预测期数重新计算。可向 `/api/forecast/predict/` 提交 `{"series": "online_retail_daily", "horizon": 14, "model": "auto"}` 获取当前 Online Retail 结果。合成序列使用 `"series": "synthetic"`，门店商品日销量使用 `"series": "store_item_sales_daily"`。各数据集的指标单位随目标量变化。历史逐模型指标见[数据集说明](../datasets/forecast/README.md)。
