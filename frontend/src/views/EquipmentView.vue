@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -405,6 +406,21 @@ function openTools() {
   router.push({ path: '/equipment', query: { tab: 'tools' } })
 }
 
+async function viewRecord(record) {
+  try {
+    const detail = await api.equipmentRecord(record.id)
+    result.value = {
+      ...detail,
+      predicted_state_label: detail.state_display,
+      state_distribution: detail.state_counts || {},
+    }
+    subTab.value = 'diagnose'
+    await router.push({ path: '/equipment', query: { step: 'result' } })
+  } catch (err) {
+    notify(`诊断记录加载失败：${err.message}`, 'error')
+  }
+}
+
 // 深链接：/equipment?tab=tools 直达刀具与换刀
 if (route.query.tab === 'tools') {
   loadToolsView()
@@ -551,7 +567,7 @@ onUnmounted(() => {
             <div><div class="panel-title">诊断结果</div></div>
             <div class="toolbar-right">
               <button class="btn btn-sm" @click="openDiagnosis">← 返回诊断配置</button>
-              <span v-if="result" class="tag">{{ result.predicted_state_label }}</span>
+              <StatusBadge v-if="result" :status="result.predicted_state" :label="result.predicted_state_label" />
             </div>
           </div>
           <div class="panel-body">
@@ -702,7 +718,7 @@ onUnmounted(() => {
                 <div class="cell-main mono">{{ tool.code }}</div>
                 <div class="cell-sub">{{ tool.name || '未命名刀具' }} · {{ tool.equipment_code || '未装夹' }}</div>
               </div>
-              <span class="tag" :class="{ danger: tool.wear_alert }">{{ tool.status_display }}</span>
+              <StatusBadge :status="tool.wear_alert ? 'worn' : tool.status" :label="tool.status_display" />
             </div>
             <div class="tool-wear">
               <div class="tool-wear-labels">
@@ -786,7 +802,7 @@ onUnmounted(() => {
                     <td class="cell-main">{{ record.equipment_code || '--' }}</td>
                     <td><span class="mono">{{ record.old_tool_code }}</span> → <span class="mono strong">{{ record.new_tool_code }}</span></td>
                     <td>{{ (record.old_wear * 100).toFixed(0) }}%</td>
-                    <td><span class="tag" :class="{ danger: record.status !== 'done' }">{{ record.status_display }}</span></td>
+                    <td><StatusBadge :status="record.status" :label="record.status_display" /></td>
                     <td>{{ record.operator || '--' }}</td>
                     <td class="mono small">{{ record.change_task_no || '--' }}</td>
                     <td class="mono small">{{ record.return_task_no || '--' }}</td>
@@ -825,7 +841,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th></tr></thead>
+            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="record in records" :key="record.id">
                 <td class="mono">{{ record.id }}</td>
@@ -833,12 +849,13 @@ onUnmounted(() => {
                 <td class="cell-main">{{ record.equipment_code }}</td>
                 <td>{{ record.source_display }}</td>
                 <td>{{ record.sample_count }}</td>
-                <td><span class="badge" :style="{ color: STATE_COLORS[record.predicted_state] }">{{ record.state_display }}</span></td>
+                <td><StatusBadge :status="record.predicted_state" :label="record.state_display" /></td>
                 <td>{{ (record.confidence * 100).toFixed(1) }}%</td>
                 <td>{{ record.rule_alerts.length }}</td>
                 <td class="small">{{ formatTime(record.created_at) }}</td>
+                <td><button class="btn btn-sm" @click="viewRecord(record)">查看曲线</button></td>
               </tr>
-              <tr v-if="!records.length"><td colspan="9"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
+              <tr v-if="!records.length"><td colspan="10"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -900,9 +917,9 @@ onUnmounted(() => {
 .worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--type-label); }
 .worn-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
 .worn-lamp.on { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); animation: worn-blink 1.2s infinite; }
-.worn-state { font-size: var(--type-meta); color: var(--green); }
-.worn-state.on { color: var(--red); font-weight: 600; }
-.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: var(--type-label); color: var(--text-soft); }
+.worn-state { font-size: 11px; color: var(--green); }
+.worn-state.on { color: var(--warn-fg); font-weight: 600; }
+.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: 12px; color: var(--text-soft); }
 .worn-track { position: relative; height: 10px; border-radius: 6px; background: var(--track-bg); overflow: hidden; }
 .worn-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--green), var(--amber) 60%, var(--red)); transition: width .3s ease; }
 .worn-threshold-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-soft); opacity: .55; }

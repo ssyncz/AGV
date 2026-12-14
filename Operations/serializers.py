@@ -61,6 +61,10 @@ class OperationStepSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     step_type_display = serializers.CharField(source="get_step_type_display", read_only=True)
     equipment_detail = EquipmentSerializer(source="equipment", read_only=True)
+    first_article_status = serializers.CharField(source="first_article.status", read_only=True, allow_null=True)
+    first_article_status_display = serializers.CharField(
+        source="first_article.get_status_display", read_only=True, allow_null=True,
+    )
 
     class Meta:
         model = OperationStep
@@ -70,6 +74,7 @@ class OperationStepSerializer(serializers.ModelSerializer):
             "standard_duration_minutes", "planned_start", "planned_end",
             "actual_start", "actual_end", "status", "status_display",
             "quality_gate", "notes", "created_at", "updated_at",
+            "first_article_status", "first_article_status_display",
         ]
         read_only_fields = fields
 

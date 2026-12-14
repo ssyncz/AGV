@@ -11,3 +11,5 @@ statsmodels>=0.14.2,<0.16
 lightgbm>=4.0
 xgboost>=2.0
 imbalanced-learn>=0.12
+PyMuPDF>=1.25,<2
+rapidocr-onnxruntime==1.4.4

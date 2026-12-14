@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -64,7 +65,7 @@ const percent = (ratio) => (Number(ratio) * 100).toFixed(1)
 const marker = (ratio) => Math.max(0, Math.min(100, Number(ratio) * 100))
 const overThreshold = (tool) => tool.wear_ratio >= tool.threshold
 const statusLabel = (tool) => tool.status === 'in_use' && !tool.equipment_code ? '待装夹' : tool.status_display
-const statusTone = (tool) => tool.status === 'pending_change' ? 'warning' : tool.status === 'in_use' ? 'green' : 'blue'
+const toolStatus = (tool) => tool.status === 'in_use' && !tool.equipment_code ? 'pending' : tool.status
 
 const events = computed(() => {
   const tool = selected.value
@@ -160,7 +161,7 @@ function switchMode(next) {
             <button v-for="tool in tools" :key="tool.id" type="button" class="tool-item" :aria-current="selected?.id === tool.id ? 'true' : undefined" @click="selectedId = tool.id">
               <span class="tool-icon"><WuxiaIcon name="insert" /></span>
               <span class="tool-item-copy"><strong>{{ tool.code }}</strong><small>{{ tool.name || '未命名刀具' }}</small></span>
-              <span class="tool-item-meta"><span class="status" :class="statusTone(tool)">{{ statusLabel(tool) }}</span><small>{{ percent(tool.wear_ratio) }}%</small></span>
+              <span class="tool-item-meta"><StatusBadge :status="toolStatus(tool)" :label="statusLabel(tool)" /><small>{{ percent(tool.wear_ratio) }}%</small></span>
             </button>
             <InkEmptyState v-if="!tools.length" image="inspection" :title="loading ? '正在读取刀具…' : error || '没有符合条件的刀具'" compact />
           </nav>
@@ -170,7 +171,7 @@ function switchMode(next) {
           <section class="archive-card summary" aria-labelledby="selected-title">
             <div class="tool-blueprint" aria-hidden="true"><div class="insert-body"><i></i></div></div>
             <div class="summary-copy">
-              <h2 id="selected-title">{{ selected.code }} <span class="status" :class="statusTone(selected)">{{ statusLabel(selected) }}</span></h2>
+              <h2 id="selected-title">{{ selected.code }} <StatusBadge :status="toolStatus(selected)" :label="statusLabel(selected)" /></h2>
               <p>{{ selected.name || '未命名刀具' }}</p>
               <dl class="readings">
                 <div><dt>{{ selected.equipment_code ? '当前机床' : '记录机床' }}</dt><dd>{{ machine || '暂无' }}</dd></div>
@@ -215,7 +216,7 @@ function switchMode(next) {
               <div v-if="featuredShipment" class="transport-body">
                 <div class="transport-heading">
                   <div><span>{{ featuredShipment.label }}</span><strong>{{ featuredShipment.task?.assigned_agv_detail?.code || '待分配' }}</strong></div>
-                  <span v-if="featuredShipment.task" class="status" :class="featuredShipment.task.completed_at ? 'green' : 'blue'">{{ featuredShipment.task.status_display }}</span>
+                  <StatusBadge v-if="featuredShipment.task" :status="featuredShipment.task.status || (featuredShipment.task.completed_at ? 'completed' : 'assigned')" :label="featuredShipment.task.status_display" />
                 </div>
                 <dl v-if="featuredShipment.task" class="transport-route">
                   <div><dt>起点</dt><dd>{{ featuredShipment.task.pickup_node_detail?.name || '暂无' }}</dd></div>
@@ -263,9 +264,7 @@ function switchMode(next) {
 .tool-item strong, .tool-item-meta small { font-family: Consolas, "Segoe UI", monospace; letter-spacing: .035em; }
 .tool-item small { color: var(--muted); font-size: 12px; }
 .tool-item-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status { display: inline-flex; align-items: center; width: max-content; padding: 3px 7px; border-radius: 5px; color: var(--cyan); background: var(--accent-tint-weak); font-size: 11px; line-height: 1.35; white-space: nowrap; font-weight: 600; letter-spacing: 0; }
-.status.warning { color: var(--amber); background: var(--tint-amber); }
-.status.green { color: var(--green); background: var(--tint-green); }
+.tool-item-meta .badge { width: max-content; }
 .archive-detail { display: grid; gap: 17px; min-width: 0; }
 .summary { isolation: isolate; position: relative; overflow: hidden; padding: 25px 25px 18px; background: linear-gradient(113deg, var(--glass), var(--ink-toned)); }
 .summary-copy { position: relative; }
