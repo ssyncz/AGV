@@ -361,7 +361,16 @@ function routeLabelPosition(route, nodeId, role) {
   const offset = 22
   let x
   let y
-  if (horizontalRoute) {
+  if (role === 'pickup') {
+    const placeBelow = anchor.y < height - 100
+    y = placeBelow ? anchor.y + offset : anchor.y - offset - boxHeight
+    if (horizontalRoute) {
+      x = anchor.x - boxWidth / 2
+    } else {
+      const placeRight = anchor.x < width - boxWidth - offset - 8
+      x = placeRight ? anchor.x + offset : anchor.x - offset - boxWidth
+    }
+  } else if (horizontalRoute) {
     x = anchor.x - boxWidth / 2
     y = anchor.y < 120 ? anchor.y + offset : anchor.y - offset - boxHeight
   } else {
