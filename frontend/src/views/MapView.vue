@@ -430,8 +430,10 @@ onUnmounted(() => resetPlayback())
               <g id="agv-vehicle-model">
                 <rect class="agv-vehicle-body" x="-14" y="-17" width="28" height="34" rx="7" />
                 <rect class="agv-vehicle-deck" x="-9" y="-12" width="18" height="23" rx="4" />
-                <rect class="agv-vehicle-wheel" x="-17" y="-10" width="4" height="12" rx="2" />
-                <rect class="agv-vehicle-wheel" x="13" y="-10" width="4" height="12" rx="2" />
+                <rect class="agv-vehicle-wheel" x="-17" y="-14" width="4" height="8" rx="2" />
+                <rect class="agv-vehicle-wheel" x="-17" y="6" width="4" height="8" rx="2" />
+                <rect class="agv-vehicle-wheel" x="13" y="-14" width="4" height="8" rx="2" />
+                <rect class="agv-vehicle-wheel" x="13" y="6" width="4" height="8" rx="2" />
                 <circle class="agv-vehicle-sensor" cx="0" cy="-8" r="3.2" />
                 <path class="agv-vehicle-arrow" d="M0 -15 L4.5 -8 H-4.5 Z" />
                 <circle class="agv-vehicle-light" cx="9" cy="12" r="2.2" />
