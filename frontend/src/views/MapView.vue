@@ -350,9 +350,9 @@ function routeLabelPosition(route, nodeId, role) {
   const neighbor = nodes[neighborIndex] != null ? point(nodes[neighborIndex]) : anchor
   const horizontalRoute = Math.abs(neighbor.x - anchor.x) >= Math.abs(neighbor.y - anchor.y)
   const combined = role === 'pickup' && routeLabelText(route, role) === '出发 / 取货'
-  const boxWidth = combined ? 124 : 76
-  const boxHeight = 30
-  const offset = 42
+  const boxWidth = combined ? 112 : 68
+  const boxHeight = 28
+  const offset = 22
   let x
   let y
   if (horizontalRoute) {
@@ -368,7 +368,7 @@ function routeLabelPosition(route, nodeId, role) {
   return {
     box: { x, y, width: boxWidth, height: boxHeight, rx: 7 },
     textX: x + boxWidth / 2,
-    textY: y + 20,
+    textY: y + 19,
     line: {
       x1: anchor.x,
       y1: anchor.y,
@@ -730,8 +730,8 @@ onUnmounted(() => resetPlayback())
 }
 .route-label-text {
   fill: var(--text);
-  font-size: 20px;
-  font-weight: 850;
+  font-size: 18px;
+  font-weight: 820;
   letter-spacing: .03em;
   paint-order: stroke;
   stroke: var(--glass-strong);
