@@ -9,7 +9,7 @@ const selectedRoute = ref(null)
 const playbackActive = ref(false)
 const playbackPlaying = ref(false)
 const playbackElapsedMs = ref(0)
-const playbackSpeed = ref(1)
+const playbackSpeed = ref(0.5)
 let playbackFrame = null
 let playbackLastTimestamp = null
 const hoveredNode = ref(null)
@@ -400,10 +400,10 @@ onUnmounted(() => resetPlayback())
               </button>
               <button class="btn btn-sm" type="button" @click="restartPlayback">重新播放</button>
               <select v-model.number="playbackSpeed" class="select select-sm playback-speed" aria-label="动画速度">
-                <option :value="0.5">0.5×</option>
-                <option :value="1">1×</option>
-                <option :value="1.5">1.5×</option>
-                <option :value="2">2×</option>
+                <option :value="0.5">1×</option>
+                <option :value="1">2×</option>
+                <option :value="1.5">3×</option>
+                <option :value="2">4×</option>
               </select>
             </div>
           </div>
