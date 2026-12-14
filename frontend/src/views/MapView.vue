@@ -1,4 +1,5 @@
 ﻿<script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 
@@ -354,7 +355,7 @@ function clearPath() {
               </div>
             </div>
           </div>
-          <div v-else class="empty small-empty">暂无正在执行的任务路线</div>
+          <InkEmptyState v-else image="dispatch" title="暂无正在执行的任务路线" compact />
         </div>
       </div>
     </aside>
@@ -369,17 +370,18 @@ function clearPath() {
   stroke-linecap: round;
   opacity: 0.55;
 }
-.route-mark text { font-size: 10px; font-weight: 650; paint-order: stroke; stroke: rgba(4, 21, 12, 0.55); stroke-width: 3px; }
+.route-mark text { font-size: 12px; font-weight: 650; paint-order: stroke; stroke: rgba(4, 21, 12, 0.55); stroke-width: 3px; }
 <style scoped>
 .route-navigation { display: grid; gap: 12px; }
 .route-order-buttons { display: grid; gap: 7px; max-height: 245px; overflow-y: auto; padding-right: 3px; }
 .route-order-button { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; align-items: center; width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--fill-1); color: inherit; text-align: left; transition: background 150ms ease, border-color 150ms ease; }
 .route-order-button:hover { background: var(--fill-2); }
 .route-order-button.active { border-color: var(--accent-line); background: var(--accent-tint-weak); box-shadow: inset 3px 0 0 var(--cyan); }
-.route-order-index { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; background: var(--fill-3); color: var(--text-soft); font-size: 10px; font-weight: 800; }
+.route-order-index { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--fill-3); color: var(--text-soft); font-size: 12px; font-weight: 800; }
 .route-order-button.active .route-order-index { background: var(--cyan); color: var(--on-accent); }
+html[data-theme="light"] .route-order-button.active .route-order-index { color: var(--text-on-dark); }
 .route-order-main { min-width: 0; display: grid; gap: 2px; }
-.route-order-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-.route-order-main small { color: var(--muted); font-size: 9px; }
+.route-order-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.route-order-main small { color: var(--muted); font-size: 12px; }
 .route-current { border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); }
 </style>

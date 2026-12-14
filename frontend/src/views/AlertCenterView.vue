@@ -2,13 +2,29 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api'
+import InkPageSummary from '../components/InkPageSummary.vue'
+import InkEmptyState from '../components/InkEmptyState.vue'
 
 const emit = defineEmits(['notify'])
 const alerts = ref([])
 const loading = ref(false)
 const busy = ref('')
+const loadError = ref(false)
 const filters = reactive({ status: '', severity: '', source_type: '' })
-const openCount = computed(() => alerts.value.filter((item) => item.status !== 'resolved').length)
+const summary = computed(() => [
+  { label: '待处理', value: count((item) => item.status === 'open') },
+  { label: '未解决的严重告警', value: count((item) => item.status !== 'resolved' && item.severity === 'critical'), warning: true },
+  { label: '已解决', value: count((item) => item.status === 'resolved') },
+])
+const emptyTitle = computed(() => {
+  if (loading.value) return '正在读取告警…'
+  if (loadError.value) return '告警加载失败，请刷新重试'
+  return Object.values(filters).some(Boolean) ? '没有符合筛选条件的告警' : '暂无告警记录'
+})
+
+function count(predicate) {
+  return loading.value || loadError.value ? null : alerts.value.filter(predicate).length
+}
 
 function formatTime(value) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '--'
@@ -25,9 +41,11 @@ function queryString() {
 
 async function load() {
   loading.value = true
+  loadError.value = false
   try {
     alerts.value = await api.alerts(queryString())
   } catch (error) {
+    loadError.value = true
     emit('notify', { message: `告警加载失败：${error.message}`, type: 'error' })
   } finally {
     loading.value = false
@@ -51,6 +69,7 @@ onMounted(load)
 </script>
 
 <template>
+  <InkPageSummary title="本页告警概况" icon="bell" image="/ink-alerts.webp" :metrics="summary" />
   <section class="panel">
     <div class="panel-head">
       <div><div class="panel-title">运营告警中心</div></div>
@@ -84,7 +103,7 @@ onMounted(load)
                 </div>
               </td>
             </tr>
-            <tr v-if="!alerts.length"><td colspan="7"><div class="empty">没有匹配的告警</div></td></tr>
+            <tr v-if="!alerts.length"><td colspan="7"><InkEmptyState image="alerts" :title="emptyTitle" /></td></tr>
           </tbody>
         </table>
       </div>
@@ -94,7 +113,7 @@ onMounted(load)
 
 <style scoped>
 .toolbar-right { display: flex; gap: 8px; flex-wrap: wrap; }
-.severity-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 10px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
+.severity-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 12px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
 .severity-critical { color: var(--danger-fg); background: var(--tint-red); border-color: var(--tint-red-line); }
 .severity-warning { color: var(--warn-fg); background: var(--tint-amber); border-color: var(--tint-amber-line); }
 .severity-info { color: var(--info-fg); background: var(--tint-blue); border-color: var(--tint-blue-line); }

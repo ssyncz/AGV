@@ -4,10 +4,12 @@ import { RouterLink } from 'vue-router'
 import { api } from '../api'
 import StatCard from '../components/StatCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import InkEmptyState from '../components/InkEmptyState.vue'
 
 const emit = defineEmits(['notify'])
 const data = ref({ kpis: {}, alerts: [], work_orders: [], events: [], recent_dispatches: [] })
 const loading = ref(true)
+const loadError = ref(false)
 const busyAlert = ref(null)
 const activeFeed = ref('alerts')
 let timer = null
@@ -23,7 +25,9 @@ async function load(silent = false) {
   if (!silent) loading.value = true
   try {
     data.value = await api.commandCenter()
+    loadError.value = false
   } catch (error) {
+    loadError.value = true
     if (!silent) emit('notify', { message: `驾驶舱加载失败：${error.message}`, type: 'error' })
   } finally {
     loading.value = false
@@ -119,11 +123,9 @@ onUnmounted(() => clearInterval(timer))
                 <td class="small">{{ formatTime(order.due_at) }}</td>
               </tr>
               <tr v-if="!data.work_orders.length"><td colspan="7">
-                <div class="empty">
-                  <span class="empty-icon">▤</span>
-                  <div class="empty-title">还没有工单</div>
-                  <RouterLink class="btn btn-sm btn-primary" to="/work-orders">去创建工单</RouterLink>
-                </div>
+                <InkEmptyState image="orders" :title="loading ? '正在读取工单…' : loadError ? '工单加载失败' : '还没有工单'">
+                  <RouterLink v-if="!loading && !loadError" class="btn btn-sm btn-primary" to="/work-orders?view=create">去创建工单</RouterLink>
+                </InkEmptyState>
               </td></tr>
             </tbody>
           </table>
@@ -168,11 +170,9 @@ onUnmounted(() => clearInterval(timer))
               </div>
             </article>
           </div>
-          <div v-else class="empty">
-            <span class="empty-icon ok">✓</span>
-            <div class="empty-title">一切正常</div>
+          <InkEmptyState v-else image="alerts" :title="loading ? '正在读取告警…' : loadError ? '告警加载失败' : '暂无待处理告警'" compact>
             <RouterLink class="btn btn-sm" to="/alerts">查看历史告警</RouterLink>
-          </div>
+          </InkEmptyState>
           </template>
 
           <template v-else>
@@ -185,11 +185,9 @@ onUnmounted(() => clearInterval(timer))
               </div>
             </div>
           </div>
-          <div v-else class="empty">
-            <span class="empty-icon">✦</span>
-            <div class="empty-title">还没有操作记录</div>
+          <InkEmptyState v-else image="orders" :title="loading ? '正在读取业务事件…' : loadError ? '业务事件加载失败' : '还没有操作记录'" compact>
             <RouterLink class="btn btn-sm btn-primary" to="/work-orders">去下达工单</RouterLink>
-          </div>
+          </InkEmptyState>
           </template>
         </div>
       </div>
@@ -223,7 +221,7 @@ onUnmounted(() => clearInterval(timer))
 }
 .status-item:last-child { border-right: 0; }
 .status-item:hover { background: var(--row-hover); }
-.status-label { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.status-label { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .status-item strong {
   color: var(--text);
   font-size: 19px;
@@ -231,7 +229,7 @@ onUnmounted(() => clearInterval(timer))
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-.status-item em { color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; }
+.status-item em { color: var(--muted); font-size: var(--type-caption); font-style: normal; font-weight: 500; }
 
 /* ---------- 统一运营动态区 ---------- */
 .command-feed { overflow: hidden; }
@@ -279,8 +277,8 @@ onUnmounted(() => clearInterval(timer))
 .alert-card.severity-critical { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
 .alert-card-main { min-width: 0; }
 .alert-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.alert-source { color: var(--cyan); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: 12px; line-height: 1.5; }
+.alert-source { color: var(--cyan); font-size: var(--type-meta); font-weight: 700; letter-spacing: .08em; }
+.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: var(--type-label); line-height: var(--type-body-line); }
 .alert-actions { display: flex; align-items: flex-start; gap: 6px; }
 
 /* ---------- 事件时间线 ---------- */
@@ -288,7 +286,7 @@ onUnmounted(() => clearInterval(timer))
 .event-row { position: relative; display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 0 0 16px; }
 .event-row::before { content: ""; position: absolute; top: 8px; bottom: 0; left: 4px; width: 1px; background: var(--line); }
 .event-row:last-child::before { display: none; }
-.event-dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 4px rgba(47,214,195,.14), 0 0 10px rgba(47,214,195,.45); z-index: 1; }
+.event-dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 3px var(--accent-tint-weak); z-index: 1; }
 
 /* ---------- 空状态：给状态说明 + 下一步动作 ---------- */
 .empty {
@@ -309,8 +307,7 @@ onUnmounted(() => clearInterval(timer))
   color: var(--muted);
   font-size: 18px;
 }
-.empty-icon.ok { background: var(--tint-green); color: var(--green); }
-.empty-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.empty-title { color: var(--text); font-size: var(--type-label); font-weight: 700; }
 .empty .btn { margin-top: 6px; }
 
 /* ---------- 表格与标签 ---------- */

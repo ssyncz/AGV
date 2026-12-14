@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
@@ -534,7 +535,7 @@ onUnmounted(() => {
                       <td class="mono">{{ (item.bbox || []).join(', ') }}</td>
                       <td>{{ Math.round(item.area || 0) }}</td>
                     </tr>
-                    <tr v-if="!(result.objects || []).length"><td colspan="5"><div class="empty">未检出缺陷</div></td></tr>
+                    <tr v-if="!(result.objects || []).length"><td colspan="5"><InkEmptyState image="inspection" title="未检出缺陷" compact /></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -565,7 +566,7 @@ onUnmounted(() => {
                       <td>{{ item.area }}</td>
                       <td>{{ item.vertices }}</td>
                     </tr>
-                    <tr v-if="!objects.length"><td colspan="6"><div class="empty">未识别到工件</div></td></tr>
+                    <tr v-if="!objects.length"><td colspan="6"><InkEmptyState image="inspection" title="未识别到工件" compact /></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -633,7 +634,7 @@ onUnmounted(() => {
                   </div>
                 </td>
               </tr>
-              <tr v-if="!filteredRecords.length"><td colspan="12"><div class="empty">暂无符合条件的检测记录</div></td></tr>
+              <tr v-if="!filteredRecords.length"><td colspan="12"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取检测记录…' : records.length ? '暂无符合筛选条件的检测记录' : '暂无检测记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -655,7 +656,7 @@ onUnmounted(() => {
 .vision-placeholder {
   height: 240px; display: flex; align-items: center; justify-content: center;
   border: 1px dashed var(--line-strong); border-radius: 10px;
-  color: var(--muted); font-size: 12px;
+  color: var(--muted); font-size: 13px;
 }
 .vision-thumb {
   width: 66px; height: 44px; object-fit: cover; border-radius: 6px;
@@ -669,7 +670,7 @@ onUnmounted(() => {
 .btn { white-space: nowrap; }
 
 /* ---- 缺陷识别 top-3 概率条 ---- */
-.defect-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 12px; margin-bottom: 7px; }
+.defect-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 .defect-bar-label { color: var(--text-soft); }
 @media (max-width: 980px) {
   .vision-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
