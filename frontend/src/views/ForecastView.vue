@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -680,8 +681,8 @@ onUnmounted(() => {
                       <td>{{ item.mape != null ? `${item.mape}%` : '--' }}</td>
                       <td>{{ item.param_label || '—' }}</td>
                       <td>
-                        <span v-if="item.selection_warning" class="badge badge-failed" :title="item.selection_warning">未通过检验</span>
-                        <span v-else-if="item.diagnostics?.status.startsWith('residuals_')" class="badge badge-failed">参考预测</span>
+                        <span v-if="item.selection_warning" class="badge badge-warning" :title="item.selection_warning">未通过检验</span>
+                        <span v-else-if="item.diagnostics?.status.startsWith('residuals_')" class="badge badge-warning">参考预测</span>
                         <span v-else-if="item.key === result.selected_model" class="badge badge-completed">已采用</span>
                         <span v-else-if="item.error" class="badge badge-failed" :title="item.error">不可用</span>
                         <span v-else class="tag">对比模型</span>
@@ -810,7 +811,7 @@ onUnmounted(() => {
             <div>
               <div class="panel-title">生产排程</div>
             </div>
-            <span v-if="planResult" class="tag">{{ planResult.status_display }}</span>
+            <StatusBadge v-if="planResult" :status="planResult.status" :label="planResult.status_display" />
           </div>
           <div class="panel-body">
             <template v-if="planResult">

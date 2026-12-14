@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from django.db.models import Case, Count, IntegerField, Q, Value, When
+from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -11,6 +12,8 @@ from rest_framework.views import APIView
 
 from SchedulingDecision.models import AGV, DispatchRecord, ScheduleRun, TransportTask
 
+from . import first_article
+from .drawing_reader import DrawingError
 from .models import (
     Alert,
     AuditLog,
@@ -92,7 +95,7 @@ class WorkCalendarViewSet(viewsets.ModelViewSet):
 
 class OperationStepViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = OperationStep.objects.select_related(
-        "work_order", "equipment"
+        "work_order", "equipment", "first_article"
     ).all()
     serializer_class = OperationStepSerializer
 
@@ -130,10 +133,58 @@ class OperationStepViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(OperationStepSerializer(step).data)
 
 
+    @action(detail=True, methods=["get", "post"], url_path="first-article")
+    def first_article(self, request, pk=None):
+        step = self.get_object()
+        if step.step_type != OperationStep.StepType.PRODUCTION:
+            return _error("首件检验只能关联生产加工工序。")
+        if request.method == "POST":
+            return self._write_first_article(
+                request, step.id, first_article.DrawingUpload, first_article.upload_plan,
+            )
+        return Response(first_article.plan_response(step))
+
+    @action(detail=True, methods=["post"], url_path="first-article/confirm")
+    def confirm_first_article(self, request, pk=None):
+        return self._write_first_article(
+            request, self.get_object().id, first_article.ConfirmDimensions, first_article.confirm_plan,
+        )
+
+    @action(detail=True, methods=["post"], url_path="first-article/measure")
+    def measure_first_article(self, request, pk=None):
+        return self._write_first_article(
+            request, self.get_object().id, first_article.SubmitMeasurement, first_article.submit_measurement,
+        )
+
+    @action(detail=True, methods=["get"], url_path="first-article/preview")
+    def preview_first_article(self, request, pk=None):
+        plan = getattr(self.get_object(), "first_article", None)
+        if plan is None or not plan.preview:
+            return _error("当前工序还没有图纸。", status.HTTP_404_NOT_FOUND)
+        try:
+            return FileResponse(
+                plan.preview.open("rb"), content_type="image/png",
+                headers={"Cache-Control": "private, no-store"},
+            )
+        except FileNotFoundError:
+            return _error("图纸预览文件已丢失。", status.HTTP_404_NOT_FOUND)
+
+    def _write_first_article(self, request, step_id, serializer_class, handler):
+        serializer = serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            step = handler(
+                step_id, serializer.validated_data, actor_from_request(request), trace_id_from_request(request),
+            )
+        except (OperationError, DrawingError) as exc:
+            return _error(str(exc))
+        return Response(first_article.plan_response(step))
+
+
 def _work_order_queryset():
     return (
         WorkOrder.objects.select_related("site", "product")
-        .prefetch_related("production_plans", "operation_steps__equipment")
+        .prefetch_related("production_plans", "operation_steps__equipment", "operation_steps__first_article")
         .annotate(
             # 工单运输进度只统计“普通运输”，换刀/回收任务不计入主线进度
             task_count=Count(
@@ -314,7 +365,7 @@ class WorkOrderViewSet(viewsets.ModelViewSet):
                 "work_order": WorkOrderSerializer(work_order, context={"request": request}).data,
                 "events": OperationEventSerializer(events, many=True).data,
                 "operation_steps": OperationStepSerializer(
-                    work_order.operation_steps.select_related("equipment").order_by(
+                    work_order.operation_steps.select_related("equipment", "first_article").order_by(
                         "sequence_number"
                     ),
                     many=True,

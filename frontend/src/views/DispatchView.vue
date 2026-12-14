@@ -32,9 +32,9 @@ const showCreate = ref(false)
 
 const selection = computed(() => (mode.value === 'single' ? singleSelection.value : batchSelection.value))
 const dispatchSummary = computed(() => [
-  { label: '待调度任务', value: props.online ? pendingTasks.value.length : null },
-  { label: '空闲 AGV', value: props.online ? idleAgvs.value.length : null },
-  { label: '已选任务', value: selection.value.length },
+  { label: '待调度任务', value: props.online ? pendingTasks.value.length : null, status: 'pending', icon: 'bell' },
+  { label: '空闲 AGV', value: props.online ? idleAgvs.value.length : null, status: 'idle', icon: 'blade' },
+  { label: '已选任务', value: selection.value.length, status: 'assigned', icon: 'insert' },
 ])
 function isSelected(task) {
   return selection.value.includes(task.id)

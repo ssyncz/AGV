@@ -282,9 +282,10 @@ function clearPath() {
               <circle :cx="point(pathResult.route.nodes[0]).x" :cy="point(pathResult.route.nodes[0]).y" r="15" fill="none" stroke="var(--green)" stroke-width="4" />
               <circle :cx="point(pathResult.route.nodes[pathResult.route.nodes.length - 1]).x" :cy="point(pathResult.route.nodes[pathResult.route.nodes.length - 1]).y" r="15" fill="none" stroke="var(--red)" stroke-width="4" />
             </g>
-            <g v-for="(agv, index) in agvs" :key="agv.id" class="map-agv">
-              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="12" fill="var(--cyan)" opacity="0.2" />
-              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="6" fill="var(--cyan)" :style="{ stroke: 'var(--map-node-stroke)' }" stroke-width="2" />
+            <g v-for="(agv, index) in agvs" :key="agv.id" class="map-agv" :class="`badge-${agv.status}`">
+              <title>{{ agv.code }} · {{ agv.status_display }}</title>
+              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="12" fill="var(--state-fg, var(--neutral-fg))" opacity="0.2" />
+              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="6" fill="var(--state-fg, var(--neutral-fg))" :style="{ stroke: 'var(--map-node-stroke)' }" stroke-width="2" />
               <text :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle" :style="{ fill: 'var(--map-label)' }" font-size="10">{{ agv.code }}</text>
             </g>
             <g v-if="hoverTooltip" class="map-node-tooltip" pointer-events="none">

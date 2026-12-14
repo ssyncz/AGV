@@ -1,11 +1,12 @@
 ﻿<script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import InkPageSummary from '../components/InkPageSummary.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import WuxiaIcon from '../components/WuxiaIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import FirstArticlePanel from '../components/FirstArticlePanel.vue'
 import ActionMenu from '../components/ActionMenu.vue'
 
 const emit = defineEmits(['notify'])
@@ -16,15 +17,19 @@ const orders = ref([])
 const master = ref({ sites: [], products: [], equipment: [] })
 const nodes = ref([])
 const timeline = ref(null)
+const openArticle = ref(Number(route.query.first_article) || null)
+const articleStep = computed(() => timeline.value?.operation_steps?.find(
+  step => step.id === openArticle.value,
+))
 const loading = ref(false)
 const loadError = ref(false)
 const busy = ref('')
 const filters = reactive({ q: '', status: '', quality_status: '' })
 const orderSummary = computed(() => [
   { label: '本页工单', value: loading.value || loadError.value ? null : orders.value.length },
-  { label: '执行中', value: countOrders('in_progress') },
-  { label: '已阻塞', value: countOrders('blocked'), warning: true },
-  { label: '已完成', value: countOrders('completed') },
+  { label: '执行中', value: countOrders('in_progress'), status: 'in_progress', icon: 'insert' },
+  { label: '已阻塞', value: countOrders('blocked'), status: 'blocked', icon: 'dart' },
+  { label: '已完成', value: countOrders('completed'), status: 'completed', icon: 'blade' },
 ])
 const emptyTitle = computed(() => {
   if (loading.value) return '正在读取工单…'
@@ -276,7 +281,15 @@ async function runOperation(step, action) {
   }
 }
 
-watch(() => route.query.work_order, loadTimeline, { immediate: false })
+watch(() => route.query.work_order, () => {
+  openArticle.value = Number(route.query.first_article) || null
+  loadTimeline()
+})
+watch(() => articleStep.value?.id, async (id) => {
+  if (!id) return
+  await nextTick()
+  document.getElementById('work-order-first-article')?.scrollIntoView({ block: 'start' })
+})
 
 onMounted(async () => {
   if (route.query.status) filters.status = String(route.query.status)
@@ -335,11 +348,11 @@ onMounted(async () => {
             <table>
               <thead><tr><th>工单</th><th>站点 / 产品</th><th>状态</th><th>质检</th><th>任务进度</th><th>告警</th><th>交期</th><th>操作</th></tr></thead>
               <tbody>
-                <tr v-for="order in orders" :key="order.id" :class="{ selected: selectedId === order.id }">
+                <tr v-for="order in orders" :key="order.id" class="status-row" :class="[`badge-${order.status}`, { selected: selectedId === order.id }]">
                   <td><div class="cell-main mono">{{ order.order_no }}</div><div class="cell-sub">{{ order.title }}</div></td>
                   <td>{{ order.site_detail?.name || '--' }}<div class="cell-sub">{{ order.product_detail?.name || '--' }} · {{ order.quantity }}</div></td>
                   <td><StatusBadge :status="order.status" :label="order.status_display" /></td>
-                  <td><span class="quality-pill" :class="`quality-${order.quality_status}`">{{ order.quality_status_display }}</span></td>
+                  <td><StatusBadge :status="order.quality_status" :label="order.quality_status_display" /></td>
                   <td>{{ order.completed_task_count || 0 }}/{{ order.task_count || 0 }}</td>
                   <td><span :class="{ 'text-danger': order.open_alert_count }">{{ order.open_alert_count || 0 }}</span></td>
                   <td class="small">{{ formatTime(order.due_at) }}</td>
@@ -377,8 +390,8 @@ onMounted(async () => {
         <div class="panel-body">
           <div v-if="selectedOrder.block_reason" class="notice warning mb-16"><strong>当前阻塞：</strong>{{ selectedOrder.block_reason }}</div>
           <div class="grid order-metrics">
-            <div><span>工单状态</span><strong>{{ selectedOrder.status_display }}</strong></div>
-            <div><span>质检状态</span><strong>{{ selectedOrder.quality_status_display }}</strong></div>
+            <div><span>工单状态</span><StatusBadge :status="selectedOrder.status" :label="selectedOrder.status_display" /></div>
+            <div><span>质检状态</span><StatusBadge :status="selectedOrder.quality_status" :label="selectedOrder.quality_status_display" /></div>
             <div><span>运输进度</span><strong>{{ selectedOrder.completed_task_count || 0 }}/{{ selectedOrder.task_count || 0 }}</strong></div>
             <div><span>开放告警</span><strong>{{ selectedOrder.open_alert_count || 0 }}</strong></div>
             <div><span>计划开始</span><strong>{{ selectedOrder.planned_start || '--' }}</strong></div>
@@ -391,11 +404,11 @@ onMounted(async () => {
               <span class="tag">{{ timeline.operation_steps.filter(step => step.status === 'completed').length }} / {{ timeline.operation_steps.length }} 已完成</span>
             </div>
             <div class="operation-flow">
-              <article v-for="step in timeline.operation_steps" :key="step.id" class="operation-card" :class="`operation-${step.status}`">
+              <article v-for="step in timeline.operation_steps" :key="step.id" class="operation-card status-tile" :class="`badge-${step.status}`">
                 <div class="operation-card-top">
                   <span class="operation-index">{{ step.sequence_number }}</span>
                   <div class="operation-title"><strong>{{ step.name }}</strong><span>{{ step.step_type_display }}{{ step.quality_gate ? ' · 质量门禁' : '' }}</span></div>
-                  <span class="operation-status">{{ step.status_display }}</span>
+                  <StatusBadge :status="step.status" :label="step.status_display" />
                 </div>
                 <div class="operation-meta">
                   <span>标准工时 {{ step.standard_duration_minutes }} 分钟</span>
@@ -405,12 +418,17 @@ onMounted(async () => {
                 </div>
                 <div class="operation-actions">
                   <button v-if="step.status === 'ready'" class="btn btn-sm btn-primary" :disabled="busy === `operation-${step.id}-start`" @click="runOperation(step, 'start')">开始工序</button>
-                  <button v-if="step.status === 'in_progress'" class="btn btn-sm btn-success" :disabled="busy === `operation-${step.id}-complete`" @click="runOperation(step, 'complete')">完成工序</button>
+                  <button v-if="step.status === 'in_progress'" class="btn btn-sm btn-success" :disabled="busy === `operation-${step.id}-complete` || !!(step.first_article_status && step.first_article_status !== 'pass')" @click="runOperation(step, 'complete')">完成工序</button>
+                  <button v-if="step.step_type === 'production'" type="button" class="btn btn-sm"
+                          :aria-expanded="openArticle === step.id" @click="openArticle = openArticle === step.id ? null : step.id">首件检验</button>
+                  <StatusBadge v-if="step.first_article_status" :status="['draft', 'ready'].includes(step.first_article_status) ? 'pending' : step.first_article_status" :label="step.first_article_status_display" />
                   <RouterLink v-if="step.step_type === 'quality'" class="btn btn-sm" :to="{ path: '/vision', query: { work_order: selectedOrder.id } }">进入视觉质检</RouterLink>
                 </div>
               </article>
             </div>
           </section>
+
+          <FirstArticlePanel v-if="articleStep" id="work-order-first-article" :key="articleStep.id" :step="articleStep" @changed="loadTimeline" @close="openArticle = null" />
 
           <div class="detail-grid mt-16">
             <section class="subpanel timeline-panel">
@@ -482,7 +500,7 @@ onMounted(async () => {
               <div class="subpanel-title">质量检测记录</div>
               <div v-for="record in timeline?.vision_records || []" :key="record.id" class="linked-row">
                 <span>#{{ record.id }} · {{ record.task_type_display }}</span>
-                <span class="quality-pill" :class="`quality-${record.quality_result}`">{{ record.quality_result_display }}</span>
+                <StatusBadge :status="record.quality_result" :label="record.quality_result_display" />
                 <span class="cell-sub">{{ formatTime(record.created_at) }}</span>
               </div>
               <InkEmptyState v-if="!timeline?.vision_records?.length" image="inspection" title="暂无质量检测记录" compact />
@@ -522,14 +540,10 @@ onMounted(async () => {
 .form-grid.single { grid-template-columns: minmax(0, 1fr); }
 .toolbar-right { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .selected { background: var(--accent-tint-weak); }
-.quality-pill { display: inline-flex; padding: 3px 8px; border-radius: 999px; font-size: 10px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
-.quality-pass { color: var(--ok-fg); background: var(--tint-green); border-color: var(--tint-green-line); }
-.quality-fail { color: var(--danger-fg); background: var(--tint-red); border-color: var(--tint-red-line); }
-.quality-pending { color: var(--warn-fg); background: var(--tint-amber); border-color: var(--tint-amber-line); }
-.quality-waived { color: var(--violet-fg); background: var(--tint-purple); border-color: var(--tint-purple-line); }
 .order-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .order-metrics > div { padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); display: grid; gap: 4px; }
-.order-metrics span { color: var(--muted); font-size: 10px; }
+.order-metrics > div > span:not(.badge) { color: var(--muted); font-size: 10px; }
+.order-metrics .badge { justify-self: start; }
 .order-metrics strong { color: var(--text); font-size: 12.5px; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .subpanel { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }
@@ -570,21 +584,12 @@ onMounted(async () => {
 .operation-board { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }
 .operation-board-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
 .operation-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.operation-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-top: 3px solid var(--line-strong); border-radius: 10px; background: var(--glass); }
-.operation-card.operation-ready { border-top-color: var(--amber); }
-.operation-card.operation-in_progress { border-top-color: var(--blue); box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent); }
-.operation-card.operation-completed { border-top-color: var(--green); background: color-mix(in srgb, var(--green) 8%, transparent); }
-.operation-card.operation-blocked { border-top-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.operation-card { display: grid; gap: 10px; padding: 12px; }
 .operation-card-top { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; align-items: start; }
 .operation-index { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--fill-3); color: var(--text-soft); font-size: 10px; font-weight: 800; }
 .operation-title { min-width: 0; display: grid; gap: 3px; }
 .operation-title strong { font-size: 12px; }
 .operation-title span { color: var(--muted); font-size: 9px; }
-.operation-status { padding: 3px 7px; border-radius: 999px; background: var(--fill-2); color: var(--muted); font-size: 9px; white-space: nowrap; }
-.operation-in_progress .operation-status { color: var(--info-fg); background: var(--tint-blue); }
-.operation-completed .operation-status { color: var(--ok-fg); background: var(--tint-green); }
-.operation-blocked .operation-status { color: var(--danger-fg); background: var(--tint-red); }
-.operation-ready .operation-status { color: var(--warn-fg); background: var(--tint-amber); }
 .operation-meta { display: grid; gap: 3px; color: var(--muted); font-size: 9px; line-height: 1.45; }
 .operation-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .schedule-run-stack { display: grid; gap: 14px; }

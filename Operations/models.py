@@ -276,6 +276,42 @@ class OperationStep(models.Model):
         return f"{self.work_order.order_no} - {self.sequence_number:03d} {self.name}"
 
 
+class FirstArticlePlan(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "待核对图纸"
+        READY = "ready", "待录入实测值"
+        FAIL = "fail", "超差 · 待复测"
+        PASS = "pass", "首件合格"
+
+    step = models.OneToOneField(OperationStep, on_delete=models.CASCADE, related_name="first_article")
+    drawing_name = models.CharField(max_length=255)
+    drawing_revision = models.CharField(max_length=40, blank=True)
+    drawing_sha256 = models.CharField(max_length=64)
+    preview = models.FileField(upload_to="first-article/")
+    recognition_mode = models.CharField(max_length=12)
+    version = models.PositiveIntegerField(default=1)
+    candidates = models.JSONField(default=list)
+    dimensions = models.JSONField(default=list)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    confirmed_by = models.CharField(max_length=80, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class FirstArticleAttempt(models.Model):
+    plan = models.ForeignKey(FirstArticlePlan, on_delete=models.CASCADE, related_name="attempts")
+    request_id = models.UUIDField()
+    results = models.JSONField(default=list)
+    passed = models.BooleanField()
+    actor = models.CharField(max_length=80)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "request_id"], name="first_article_request_once"),
+        ]
+
+
 class Alert(models.Model):
     """跨模块统一异常中心，承接设备、质量、AGV、交期等告警。"""
 

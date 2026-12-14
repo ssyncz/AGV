@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api'
@@ -12,9 +13,9 @@ const busy = ref('')
 const loadError = ref(false)
 const filters = reactive({ status: '', severity: '', source_type: '' })
 const summary = computed(() => [
-  { label: '待处理', value: count((item) => item.status === 'open') },
-  { label: '未解决的严重告警', value: count((item) => item.status !== 'resolved' && item.severity === 'critical'), warning: true },
-  { label: '已解决', value: count((item) => item.status === 'resolved') },
+  { label: '待处理', value: count((item) => item.status === 'open'), status: 'warning', icon: 'bell' },
+  { label: '未解决的严重告警', value: count((item) => item.status !== 'resolved' && item.severity === 'critical'), status: 'critical', icon: 'dart' },
+  { label: '已解决', value: count((item) => item.status === 'resolved'), status: 'resolved', icon: 'blade' },
 ])
 const emptyTitle = computed(() => {
   if (loading.value) return '正在读取告警…'
@@ -86,14 +87,14 @@ onMounted(load)
           <thead><tr><th>级别</th><th>来源</th><th>告警</th><th>关联对象</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="alert in alerts" :key="alert.id">
-              <td><span class="severity-pill" :class="`severity-${alert.severity}`">{{ alert.severity_display }}</span></td>
+              <td><StatusBadge :status="alert.severity" :label="alert.severity_display" /></td>
               <td>{{ alert.source_type_display }}</td>
               <td><div class="cell-main">{{ alert.title }}</div><div class="cell-sub">{{ alert.message }}</div></td>
               <td>
                 <RouterLink v-if="alert.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: alert.work_order } }">{{ alert.work_order_no }}</RouterLink>
                 <div v-if="alert.equipment_code" class="cell-sub">设备 {{ alert.equipment_code }}</div>
               </td>
-              <td>{{ alert.status_display }}<div v-if="alert.resolved_by" class="cell-sub">{{ alert.resolved_by }}</div></td>
+              <td><StatusBadge :status="alert.status" :label="alert.status_display" /><div v-if="alert.resolved_by" class="cell-sub">{{ alert.resolved_by }}</div></td>
               <td class="small">{{ formatTime(alert.created_at) }}</td>
               <td>
                 <div class="table-actions">
@@ -113,8 +114,4 @@ onMounted(load)
 
 <style scoped>
 .toolbar-right { display: flex; gap: 8px; flex-wrap: wrap; }
-.severity-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 10px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted); }
-.severity-critical { color: var(--danger-fg); background: var(--tint-red); border-color: var(--tint-red-line); }
-.severity-warning { color: var(--warn-fg); background: var(--tint-amber); border-color: var(--tint-amber-line); }
-.severity-info { color: var(--info-fg); background: var(--tint-blue); border-color: var(--tint-blue-line); }
 </style>
