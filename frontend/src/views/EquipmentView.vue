@@ -202,39 +202,78 @@ const anomalyHigh = computed(() => {
 
 const lineChart = computed(() => {
   const width = 760
-  const height = 250
-  const padding = 36
-  const values = series.value.map((row) => Number(row[selectedFeature.value]))
-  if (values.length < 2) {
-    return { points: '', width, height, min: 0, max: 1, ticks: [] }
+  const height = 300
+  const padding = { top: 24, right: 24, bottom: 58, left: 72 }
+  const plotLeft = padding.left
+  const plotRight = width - padding.right
+  const plotTop = padding.top
+  const plotBottom = height - padding.bottom
+  const rows = series.value
+  const values = rows.map((row) => Number(row[selectedFeature.value]))
+  const empty = {
+    points: '', width, height, padding, plotLeft, plotRight, plotTop, plotBottom,
+    min: 0, max: 1, ticks: [], xTicks: [], thresholdY: null,
   }
+  if (values.length < 2) return empty
 
   const minimum = Math.min(...values)
   const maximum = Math.max(...values)
   const span = maximum - minimum || 1
   const chartMin = minimum - span * 0.1
   const chartMax = maximum + span * 0.1
-  const pointList = values.map((value, index) => {
-    const x = padding + (index / (values.length - 1)) * (width - padding * 2)
-    const y =
-      height -
-      padding -
-      ((value - chartMin) / (chartMax - chartMin)) * (height - padding * 2)
-    return `${x.toFixed(2)},${y.toFixed(2)}`
-  })
+  const xAt = (index) => plotLeft + (index / (values.length - 1)) * (plotRight - plotLeft)
+  const yAt = (value) => plotBottom - ((value - chartMin) / (chartMax - chartMin)) * (plotBottom - plotTop)
+  const pointList = values.map((value, index) => `${xAt(index).toFixed(2)},${yAt(value).toFixed(2)}`)
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-    y: padding + ratio * (height - padding * 2),
+    y: plotTop + ratio * (plotBottom - plotTop),
     value: chartMax - ratio * (chartMax - chartMin),
   }))
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const index = Math.round(ratio * (values.length - 1))
+    return {
+      x: xAt(index),
+      label: formatSampleTime(rows[index]?.timestamp, index, values.length),
+      title: rows[index]?.timestamp || `第 ${index + 1} 个采样点`,
+    }
+  })
+  const threshold = Number(feature.value.threshold)
+  const thresholdY = Number.isFinite(threshold) && threshold >= chartMin && threshold <= chartMax
+    ? yAt(threshold)
+    : null
   return {
     points: pointList.join(' '),
     width,
     height,
+    padding,
+    plotLeft,
+    plotRight,
+    plotTop,
+    plotBottom,
     min: chartMin,
     max: chartMax,
     ticks,
+    xTicks,
+    thresholdY,
   }
 })
+
+function formatSampleTime(value, index, total) {
+  if (!value) return `#${index + 1}`
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return `#${index + 1}`
+  if (total <= 10) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  }
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+}
+
+function formatChartValue(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  return number.toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(number) >= 100 ? 0 : 2 })
+}
 
 function notify(message, type = 'success') {
   emit('notify', { message, type })
@@ -569,18 +608,45 @@ onUnmounted(() => {
                   <option v-for="item in FEATURES" :key="item.key" :value="item.key">{{ item.label }}</option>
                 </select>
               </div>
-              <svg class="equipment-chart" :viewBox="`0 0 ${lineChart.width} ${lineChart.height}`" role="img" aria-label="传感器趋势图">
-                <line
-                  v-for="tick in lineChart.ticks"
-                  :key="tick.y"
-                  x1="36"
-                  :x2="lineChart.width - 36"
-                  :y1="tick.y"
-                  :y2="tick.y"
-                  class="chart-grid"
-                />
-                <polyline :points="lineChart.points" fill="none" :stroke="feature.color" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
+              <div class="equipment-chart-legend">
+                <span><i class="equipment-legend-line" :style="{ background: feature.color }"></i>{{ feature.label }}实际采样</span>
+                <span v-if="feature.threshold != null"><i class="equipment-legend-threshold"></i>告警阈值 {{ feature.threshold }}</span>
+                <span class="muted">横轴：采样时间 · 纵轴：{{ feature.label }}</span>
+              </div>
+              <div class="equipment-chart-scroll">
+                <svg
+                  class="equipment-chart"
+                  :viewBox="`0 0 ${lineChart.width} ${lineChart.height}`"
+                  role="img"
+                  :aria-label="`${feature.label}传感器趋势图，横轴为采样时间，纵轴为${feature.label}`"
+                >
+                  <line :x1="lineChart.plotLeft" :x2="lineChart.plotLeft" :y1="lineChart.plotTop" :y2="lineChart.plotBottom" class="equipment-axis-line" />
+                  <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="lineChart.plotBottom" :y2="lineChart.plotBottom" class="equipment-axis-line" />
+                  <g v-for="tick in lineChart.ticks" :key="tick.y">
+                    <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="tick.y" :y2="tick.y" class="chart-grid" />
+                    <text :x="lineChart.plotLeft - 10" :y="tick.y + 4" text-anchor="end" class="equipment-chart-tick">{{ formatChartValue(tick.value) }}</text>
+                  </g>
+                  <text
+                    class="equipment-axis-title"
+                    x="18"
+                    :y="(lineChart.plotTop + lineChart.plotBottom) / 2"
+                    text-anchor="middle"
+                    :transform="`rotate(-90 18 ${(lineChart.plotTop + lineChart.plotBottom) / 2})`"
+                  >{{ feature.label }}</text>
+                  <g v-for="tick in lineChart.xTicks" :key="tick.x">
+                    <line :x1="tick.x" :x2="tick.x" :y1="lineChart.plotBottom" :y2="lineChart.plotBottom + 5" class="equipment-axis-line" />
+                    <text :x="tick.x" :y="lineChart.plotBottom + 20" text-anchor="middle" class="equipment-chart-tick">
+                      <title>{{ tick.title }}</title>{{ tick.label }}
+                    </text>
+                  </g>
+                  <text :x="(lineChart.plotLeft + lineChart.plotRight) / 2" :y="lineChart.height - 8" text-anchor="middle" class="equipment-axis-title">采样时间</text>
+                  <template v-if="lineChart.thresholdY != null">
+                    <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="lineChart.thresholdY" :y2="lineChart.thresholdY" class="equipment-threshold-line" />
+                    <text :x="lineChart.plotRight - 4" :y="lineChart.thresholdY - 5" text-anchor="end" class="equipment-threshold-label">阈值 {{ feature.threshold }}</text>
+                  </template>
+                  <polyline :points="lineChart.points" fill="none" :stroke="feature.color" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
 
               <div class="state-bars mt-12">
                 <div v-for="item in stateRows" :key="item.key" class="state-bar-row">
@@ -806,8 +872,18 @@ onUnmounted(() => {
 .diagnosis-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .diagnosis-config-stage .form-grid .field.full { grid-column: 1 / -1; }
 .diagnosis-result-stage > .panel { min-width: 0; }
-.equipment-chart { width: 100%; min-height: 250px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.equipment-chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; color: var(--text-soft); font-size: 11px; }
+.equipment-chart-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.equipment-legend-line { width: 22px; height: 3px; border-radius: 999px; }
+.equipment-legend-threshold { width: 22px; height: 0; border-top: 2px dashed var(--amber); }
+.equipment-chart-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 4px; border-radius: 10px; }
+.equipment-chart { width: 100%; min-width: 720px; min-height: 300px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.equipment-axis-line { stroke: var(--line-strong); stroke-width: 1; }
+.equipment-chart-tick { fill: var(--muted); font-family: var(--font-mono); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.equipment-axis-title { fill: var(--text-soft); font-family: var(--font-title); font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+.equipment-threshold-line { stroke: var(--amber); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: .8; }
+.equipment-threshold-label { fill: var(--warn-fg); font-size: 9.5px; font-weight: 700; }
 .state-bars { display: grid; gap: 9px; }
 .state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: var(--type-meta); }
 @media (max-width: 980px) {
