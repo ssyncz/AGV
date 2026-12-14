@@ -470,7 +470,6 @@ onUnmounted(() => resetPlayback())
               </g>
             </g>
             <g v-if="playbackMarker" class="playback-marker" :style="{ color: playbackMarker.color }">
-              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="24" class="playback-marker-pulse" />
               <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="13" class="playback-marker-ring" />
               <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="7" class="playback-marker-core" />
               <text :x="playbackMarker.x" :y="playbackMarker.y - 22" text-anchor="middle" class="playback-marker-label">
@@ -608,7 +607,6 @@ onUnmounted(() => resetPlayback())
 .route-playing { opacity: 1; }
 .route-playing .map-route { stroke-width: 6px; filter: drop-shadow(0 0 5px currentColor); }
 .playback-marker { pointer-events: none; }
-.playback-marker-pulse { fill: currentColor; opacity: .16; animation: playback-pulse 1.45s ease-out infinite; }
 .playback-marker-ring { fill: currentColor; opacity: .32; }
 .playback-marker-core { fill: currentColor; stroke: var(--map-node-stroke); stroke-width: 2px; filter: drop-shadow(0 0 7px currentColor); }
 .playback-marker-label {
@@ -619,10 +617,6 @@ onUnmounted(() => resetPlayback())
   stroke: var(--map-node-stroke);
   stroke-width: 3px;
   stroke-linejoin: round;
-}
-@keyframes playback-pulse {
-  0% { opacity: .24; transform: scale(.7); transform-origin: center; }
-  100% { opacity: 0; transform: scale(1.5); transform-origin: center; }
 }
 @media (max-width: 760px) {
   .playback-head { align-items: flex-start; flex-direction: column; }
