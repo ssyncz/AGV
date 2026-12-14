@@ -329,6 +329,23 @@ function routeColor(index) {
   return colors[index % colors.length]
 }
 
+function routeLabelPosition(nodeId, preferred = 'right') {
+  const anchor = point(nodeId)
+  const boxWidth = 76
+  const boxHeight = 30
+  const gap = 18
+  let side = preferred
+  if (side === 'right' && anchor.x + gap + boxWidth > width - 4) side = 'left'
+  if (side === 'left' && anchor.x - gap - boxWidth < 4) side = 'right'
+  const x = side === 'right' ? anchor.x + gap : anchor.x - gap - boxWidth
+  const y = anchor.y - boxHeight / 2
+  return {
+    box: { x, y, width: boxWidth, height: boxHeight, rx: 7 },
+    textX: x + boxWidth / 2,
+    textY: anchor.y + 6,
+  }
+}
+
 function routeText(route) {
   return (route.route?.nodes || []).map((id) => nodeMap.value[id]?.code || id).join(' -> ')
 }
@@ -461,25 +478,25 @@ onUnmounted(() => resetPlayback())
               <g v-if="routeParts(route).startNode && routeMarkVisible(index)" class="route-mark">
                 <circle :cx="point(routeParts(route).startNode).x" :cy="point(routeParts(route).startNode).y" r="7"
                         fill="none" :stroke="routeColor(index)" stroke-width="2.5" />
-                <rect class="route-label-bg" :x="point(routeParts(route).startNode).x - 32"
-                      :y="point(routeParts(route).startNode).y - 68" width="64" height="30" rx="7" />
-                <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 47"
+                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).startNode, 'right').box" />
+                <text :x="routeLabelPosition(routeParts(route).startNode, 'right').textX"
+                      :y="routeLabelPosition(routeParts(route).startNode, 'right').textY"
                       text-anchor="middle" class="route-label-text">出发</text>
               </g>
               <g v-if="routeParts(route).pickupNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).pickupNode).x - 6" :y="point(routeParts(route).pickupNode).y - 6"
                       width="12" height="12" rx="3" fill="#55e08c" stroke="#04150c" stroke-width="2" />
-                <rect class="route-label-bg" :x="point(routeParts(route).pickupNode).x - 32"
-                      :y="point(routeParts(route).pickupNode).y + 29" width="64" height="30" rx="7" />
-                <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 50"
+                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).pickupNode, 'left').box" />
+                <text :x="routeLabelPosition(routeParts(route).pickupNode, 'left').textX"
+                      :y="routeLabelPosition(routeParts(route).pickupNode, 'left').textY"
                       text-anchor="middle" class="route-label-text">取货</text>
               </g>
               <g v-if="routeParts(route).dropoffNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).dropoffNode).x - 6" :y="point(routeParts(route).dropoffNode).y - 6"
                       width="12" height="12" rx="3" fill="#f3c04b" stroke="#04150c" stroke-width="2" />
-                <rect class="route-label-bg" :x="point(routeParts(route).dropoffNode).x - 32"
-                      :y="point(routeParts(route).dropoffNode).y + 29" width="64" height="30" rx="7" />
-                <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 50"
+                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).dropoffNode, 'right').box" />
+                <text :x="routeLabelPosition(routeParts(route).dropoffNode, 'right').textX"
+                      :y="routeLabelPosition(routeParts(route).dropoffNode, 'right').textY"
                       text-anchor="middle" class="route-label-text">放货</text>
               </g>
             </g>
