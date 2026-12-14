@@ -1,11 +1,17 @@
 ﻿<script setup>
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 
 const props = defineProps({ mapData: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['notify'])
 const selectedRoute = ref(null)
+const playbackActive = ref(false)
+const playbackPlaying = ref(false)
+const playbackElapsedMs = ref(0)
+const playbackSpeed = ref(1)
+let playbackFrame = null
+let playbackLastTimestamp = null
 const hoveredNode = ref(null)
 const width = 920
 const height = 880
@@ -44,6 +50,43 @@ const selectedRouteDetail = computed(
   () => executingRoutes.value.find((route) => route.task_id === selectedRoute.value) || null,
 )
 const visibleRoutes = computed(() => selectedRouteDetail.value ? [selectedRouteDetail.value] : [])
+const playbackRoutes = computed(() => selectedRouteGroup.value?.routes || [])
+const displayedRoutes = computed(() => playbackActive.value ? playbackRoutes.value : visibleRoutes.value)
+const playbackDurations = computed(() => playbackRoutes.value.map((route) => {
+  const nodeCount = route.route?.nodes?.length || 2
+  return Math.max(1400, Math.min(3800, 800 + nodeCount * 85))
+}))
+const playbackTotalMs = computed(() => playbackDurations.value.reduce((total, value) => total + value, 0))
+const playbackState = computed(() => {
+  if (!playbackRoutes.value.length) return { index: 0, routeProgress: 0 }
+  let elapsed = Math.max(0, Math.min(playbackElapsedMs.value, playbackTotalMs.value || 0))
+  for (let index = 0; index < playbackDurations.value.length; index += 1) {
+    const duration = playbackDurations.value[index]
+    if (elapsed <= duration || index === playbackDurations.value.length - 1) {
+      return { index, routeProgress: duration ? Math.min(elapsed / duration, 1) : 1 }
+    }
+    elapsed -= duration
+  }
+  return { index: playbackRoutes.value.length - 1, routeProgress: 1 }
+})
+const playbackCurrentRoute = computed(() => playbackRoutes.value[playbackState.value.index] || null)
+const playbackMarker = computed(() => {
+  if (!playbackActive.value || !playbackCurrentRoute.value) return null
+  const position = positionAlongRoute(playbackCurrentRoute.value, playbackState.value.routeProgress)
+  if (!position) return null
+  return {
+    ...position,
+    color: routeColor(playbackState.value.index),
+    stage: playbackStage(playbackCurrentRoute.value, playbackState.value.routeProgress),
+  }
+})
+const shownRouteDetail = computed(() => (
+  playbackActive.value && playbackCurrentRoute.value ? playbackCurrentRoute.value : selectedRouteDetail.value
+))
+const playbackPercent = computed(() => {
+  if (!playbackTotalMs.value) return 0
+  return Math.min(100, Math.round((playbackElapsedMs.value / playbackTotalMs.value) * 100))
+})
 const obstacles = computed(() => props.mapData.obstacles || [])
 const nodeMap = computed(() => Object.fromEntries(nodes.value.map((node) => [node.id, node])))
 const extent = computed(() => {
@@ -159,6 +202,113 @@ function points(path) {
   return (path || []).map((id) => point(id)).map((item) => item.x + ',' + item.y).join(' ')
 }
 
+function positionAlongRoute(route, progress) {
+  const path = (route?.route?.nodes || []).map((id) => point(id)).filter((item) => item.x || item.y)
+  if (!path.length) return null
+  if (path.length === 1) return { ...path[0], segmentIndex: 0 }
+  const ratio = Math.max(0, Math.min(1, Number(progress) || 0))
+  const segments = path.slice(1).map((end, index) => {
+    const start = path[index]
+    return { start, end, length: Math.hypot(end.x - start.x, end.y - start.y) }
+  })
+  const totalLength = segments.reduce((total, segment) => total + segment.length, 0)
+  if (!totalLength) return { ...path[0], segmentIndex: 0 }
+  let remaining = ratio * totalLength
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]
+    if (remaining <= segment.length || index === segments.length - 1) {
+      const localRatio = segment.length ? Math.min(remaining / segment.length, 1) : 1
+      return {
+        x: segment.start.x + (segment.end.x - segment.start.x) * localRatio,
+        y: segment.start.y + (segment.end.y - segment.start.y) * localRatio,
+        segmentIndex: index,
+      }
+    }
+    remaining -= segment.length
+  }
+  return { ...path[path.length - 1], segmentIndex: segments.length - 1 }
+}
+
+function playbackStage(route, progress) {
+  const routeNodes = route?.route?.nodes || []
+  const pickup = route?.pickup_node ?? route?.route?.pickup_node
+  const pickupIndex = Math.max(0, routeNodes.indexOf(pickup))
+  const segmentPosition = progress * Math.max(routeNodes.length - 1, 1)
+  if (progress >= 0.995) return '已到达放货点'
+  if (pickupIndex > 0 && segmentPosition < pickupIndex) return '空驶前往取货点'
+  if (segmentPosition < pickupIndex + 0.45) return '正在取货'
+  return '载货前往放货点'
+}
+
+function routePlaybackClass(index) {
+  if (!playbackActive.value) return ''
+  if (index < playbackState.value.index) return 'route-completed'
+  if (index === playbackState.value.index) return 'route-playing'
+  return 'route-upcoming'
+}
+
+function routeMarkVisible(index) {
+  return !playbackActive.value || index === playbackState.value.index
+}
+
+function playbackTick(timestamp) {
+  if (!playbackPlaying.value) return
+  if (playbackLastTimestamp === null) playbackLastTimestamp = timestamp
+  const delta = Math.min(timestamp - playbackLastTimestamp, 120) * playbackSpeed.value
+  playbackLastTimestamp = timestamp
+  playbackElapsedMs.value = Math.min(playbackTotalMs.value, playbackElapsedMs.value + delta)
+  if (playbackElapsedMs.value >= playbackTotalMs.value) {
+    playbackPlaying.value = false
+    playbackLastTimestamp = null
+    playbackFrame = null
+    return
+  }
+  playbackFrame = window.requestAnimationFrame(playbackTick)
+}
+
+function playPlayback() {
+  if (!playbackRoutes.value.length) return
+  if (!playbackActive.value || playbackElapsedMs.value >= playbackTotalMs.value) {
+    playbackElapsedMs.value = 0
+  }
+  playbackActive.value = true
+  playbackPlaying.value = true
+  playbackLastTimestamp = null
+  if (playbackFrame) window.cancelAnimationFrame(playbackFrame)
+  playbackFrame = window.requestAnimationFrame(playbackTick)
+}
+
+function pausePlayback() {
+  playbackPlaying.value = false
+  playbackLastTimestamp = null
+  if (playbackFrame) window.cancelAnimationFrame(playbackFrame)
+  playbackFrame = null
+}
+
+function togglePlayback() {
+  if (playbackPlaying.value) pausePlayback()
+  else playPlayback()
+}
+
+function restartPlayback() {
+  playbackActive.value = false
+  playbackPlaying.value = false
+  playbackElapsedMs.value = 0
+  playbackLastTimestamp = null
+  if (playbackFrame) window.cancelAnimationFrame(playbackFrame)
+  playbackFrame = null
+  playPlayback()
+}
+
+function resetPlayback() {
+  playbackActive.value = false
+  playbackPlaying.value = false
+  playbackElapsedMs.value = 0
+  playbackLastTimestamp = null
+  if (playbackFrame) window.cancelAnimationFrame(playbackFrame)
+  playbackFrame = null
+}
+
 function obstacleRect(item) {
   const topLeft = coordinatePoint(item.x, item.y)
   const bottomRight = coordinatePoint(item.x + item.width, item.y + item.height)
@@ -194,9 +344,12 @@ function compareRoutes(left, right) {
 }
 
 function selectRoute(route) {
+  resetPlayback()
   selectedRoute.value = route.task_id
   pathResult.value = null
 }
+
+watch(selectedWorkOrderId, () => resetPlayback())
 
 async function planPath() {
   if (!startNodeId.value || !endNodeId.value) return
@@ -208,6 +361,7 @@ async function planPath() {
       agv_id: plannerAgvId.value ? Number(plannerAgvId.value) : null,
     })
     selectedRoute.value = null
+    resetPlayback()
   } catch (error) {
     emit('notify', { message: error.message, type: 'error' })
   } finally {
@@ -218,6 +372,8 @@ async function planPath() {
 function clearPath() {
   pathResult.value = null
 }
+
+onUnmounted(() => resetPlayback())
 </script>
 
 <template>
@@ -227,18 +383,53 @@ function clearPath() {
         <div><div class="panel-title">仓库障碍地图与路径规划</div></div>
         <div class="toolbar-right">
           <span v-if="selectedRouteGroup" class="tag">{{ selectedRouteGroup.work_order_no }}</span>
-          <span v-if="selectedRouteDetail" class="tag">调度顺序 #{{ selectedRouteDetail.dispatch_order || selectedRouteGroup.routes.indexOf(selectedRouteDetail) + 1 }}</span>
+          <span v-if="shownRouteDetail" class="tag">调度顺序 #{{ shownRouteDetail.dispatch_order || selectedRouteGroup.routes.indexOf(shownRouteDetail) + 1 }}</span>
           <span class="tag">节点 {{ nodes.length }}</span><span class="tag">道路 {{ edges.length }}</span><span class="tag">障碍 {{ obstacles.length }}</span>
         </div>
       </div>
       <div class="panel-body">
+        <div v-if="selectedRouteGroup?.routes?.length" class="workorder-playback">
+          <div class="playback-head">
+            <div class="playback-copy">
+              <strong>工单全程运输动画</strong>
+              <span>{{ selectedRouteGroup.work_order_no }} · {{ playbackRoutes.length }} 段运输任务</span>
+            </div>
+            <div class="playback-actions">
+              <button class="btn btn-primary btn-sm" type="button" @click="togglePlayback">
+                {{ playbackPlaying ? '暂停动画' : playbackActive && playbackPercent < 100 ? '继续播放' : '播放全程' }}
+              </button>
+              <button class="btn btn-sm" type="button" @click="restartPlayback">重新播放</button>
+              <select v-model.number="playbackSpeed" class="select select-sm playback-speed" aria-label="动画速度">
+                <option :value="0.5">0.5×</option>
+                <option :value="1">1×</option>
+                <option :value="1.5">1.5×</option>
+                <option :value="2">2×</option>
+              </select>
+            </div>
+          </div>
+          <div v-if="playbackActive" class="playback-status">
+            <div class="playback-current">
+              <span>当前任务</span>
+              <strong class="mono">{{ playbackCurrentRoute?.task_no || '--' }}</strong>
+              <small>{{ playbackCurrentRoute?.agv_code || '未分配' }} · {{ playbackMarker?.stage || '准备播放' }}</small>
+            </div>
+            <div class="playback-progress-wrap">
+              <div class="playback-progress-track"><span :style="{ width: `${playbackPercent}%` }"></span></div>
+              <div class="playback-progress-meta">
+                <span>第 {{ playbackState.index + 1 }} / {{ playbackRoutes.length }} 段</span>
+                <strong>{{ playbackPercent }}%</strong>
+              </div>
+            </div>
+          </div>
+          <p v-else class="playback-hint">从 AGV 出发开始，连续播放该工单全部任务的空驶、取货、载货和放货过程。</p>
+        </div>
         <div class="map-canvas warehouse-map">
           <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图">
             <line v-for="x in gridXs" :key="`v-${x}`" class="map-grid-line" :x1="coordinatePoint(x, extent.minY).x" :y1="coordinatePoint(x, extent.minY).y" :x2="coordinatePoint(x, extent.maxY).x" :y2="coordinatePoint(x, extent.maxY).y" />
             <line v-for="y in gridYs" :key="`h-${y}`" class="map-grid-line" :x1="coordinatePoint(extent.minX, y).x" :y1="coordinatePoint(extent.minX, y).y" :x2="coordinatePoint(extent.maxX, y).x" :y2="coordinatePoint(extent.maxX, y).y" />
             <line v-for="edge in edges" :key="edge.id" class="map-edge" :x1="point(edge.start_node).x" :y1="point(edge.start_node).y" :x2="point(edge.end_node).x" :y2="point(edge.end_node).y" />
             <rect v-for="item in obstacles" :key="item.id" class="map-obstacle" v-bind="obstacleRect(item)" rx="3" />
-            <g v-for="(route, index) in visibleRoutes" :key="route.task_id" class="route-group">
+            <g v-for="(route, index) in displayedRoutes" :key="route.task_id" class="route-group" :class="routePlaybackClass(index)">
               <!-- 空驶段：AGV 当前位置 → 取货点（虚线） -->
               <polyline
                 v-if="routeParts(route).deadheadNodes.length"
@@ -253,7 +444,7 @@ function clearPath() {
                 :style="{ stroke: routeColor(index), color: routeColor(index) }"
               />
               <!-- 关键点标注 -->
-              <g v-if="routeParts(route).startNode" class="route-mark">
+              <g v-if="routeParts(route).startNode && routeMarkVisible(index)" class="route-mark">
                 <circle :cx="point(routeParts(route).startNode).x" :cy="point(routeParts(route).startNode).y" r="7"
                         fill="none" :stroke="routeColor(index)" stroke-width="2.5" />
                 <rect class="route-label-bg" :x="point(routeParts(route).startNode).x - 32"
@@ -261,7 +452,7 @@ function clearPath() {
                 <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 47"
                       text-anchor="middle" class="route-label-text">出发</text>
               </g>
-              <g v-if="routeParts(route).pickupNode" class="route-mark">
+              <g v-if="routeParts(route).pickupNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).pickupNode).x - 6" :y="point(routeParts(route).pickupNode).y - 6"
                       width="12" height="12" rx="3" fill="#55e08c" stroke="#04150c" stroke-width="2" />
                 <rect class="route-label-bg" :x="point(routeParts(route).pickupNode).x - 32"
@@ -269,7 +460,7 @@ function clearPath() {
                 <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 50"
                       text-anchor="middle" class="route-label-text">取货</text>
               </g>
-              <g v-if="routeParts(route).dropoffNode" class="route-mark">
+              <g v-if="routeParts(route).dropoffNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).dropoffNode).x - 6" :y="point(routeParts(route).dropoffNode).y - 6"
                       width="12" height="12" rx="3" fill="#f3c04b" stroke="#04150c" stroke-width="2" />
                 <rect class="route-label-bg" :x="point(routeParts(route).dropoffNode).x - 32"
@@ -277,6 +468,14 @@ function clearPath() {
                 <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 50"
                       text-anchor="middle" class="route-label-text">放货</text>
               </g>
+            </g>
+            <g v-if="playbackMarker" class="playback-marker" :style="{ color: playbackMarker.color }">
+              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="24" class="playback-marker-pulse" />
+              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="13" class="playback-marker-ring" />
+              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="7" class="playback-marker-core" />
+              <text :x="playbackMarker.x" :y="playbackMarker.y - 22" text-anchor="middle" class="playback-marker-label">
+                {{ playbackCurrentRoute?.agv_code || 'AGV' }}
+              </text>
             </g>
             <polyline v-if="pathResult" class="map-route manual-route" :points="points(pathResult.route.nodes)" />
             <g v-for="node in nodes" :key="node.id" class="map-node-group" @mouseenter="hoveredNode = node" @mouseleave="hoveredNode = null">
@@ -347,17 +546,17 @@ function clearPath() {
                 </span>
               </button>
             </div>
-            <div v-if="selectedRouteDetail" class="route-card route-current">
+            <div v-if="shownRouteDetail" class="route-card route-current">
               <div class="route-card-top">
-                <div><span class="strong mono">{{ selectedRouteDetail.task_no }}</span><span class="tag" style="margin-left: 7px">{{ selectedRouteDetail.agv_code || '未分配' }}</span></div>
-                <span class="badge" :class="selectedRouteDetail.status === 'in_progress' ? 'badge-in_progress' : 'badge-assigned'">{{ selectedRouteDetail.status === 'in_progress' ? '执行中' : '已分配' }}</span>
+                <div><span class="strong mono">{{ shownRouteDetail.task_no }}</span><span class="tag" style="margin-left: 7px">{{ shownRouteDetail.agv_code || '未分配' }}</span></div>
+                <span class="badge" :class="shownRouteDetail.status === 'in_progress' ? 'badge-in_progress' : 'badge-assigned'">{{ shownRouteDetail.status === 'in_progress' ? '执行中' : '已分配' }}</span>
               </div>
-              <div class="route-path">{{ nodeMap[selectedRouteDetail.pickup_node]?.code || '--' }} → {{ nodeMap[selectedRouteDetail.dropoff_node]?.code || '--' }} · 全局第 {{ selectedRouteDetail.dispatch_order || '-' }} 项 · 车内第 {{ selectedRouteDetail.sequence_number || '-' }} 项</div>
-              <div class="route-path">{{ selectedRouteDetail.total_distance || 0 }} m · {{ selectedRouteDetail.estimated_duration || 0 }} s</div>
+              <div class="route-path">{{ nodeMap[shownRouteDetail.pickup_node]?.code || '--' }} → {{ nodeMap[shownRouteDetail.dropoff_node]?.code || '--' }} · 全局第 {{ shownRouteDetail.dispatch_order || '-' }} 项 · 车内第 {{ shownRouteDetail.sequence_number || '-' }} 项</div>
+              <div class="route-path">{{ shownRouteDetail.total_distance || 0 }} m · {{ shownRouteDetail.estimated_duration || 0 }} s</div>
               <div class="route-full-path">
                 <span>完整路径（出发 → 取货 → 放货）</span>
-                <code>{{ routeText(selectedRouteDetail) || '暂无路径' }}</code>
-                <span v-if="selectedRouteDetail">空驶 {{ routeParts(selectedRouteDetail).deadheadMeters }} m · 载货 {{ routeParts(selectedRouteDetail).loadedMeters }} m</span>
+                <code>{{ routeText(shownRouteDetail) || '暂无路径' }}</code>
+                <span v-if="shownRouteDetail">空驶 {{ routeParts(shownRouteDetail).deadheadMeters }} m · 载货 {{ routeParts(shownRouteDetail).loadedMeters }} m</span>
               </div>
             </div>
           </div>
@@ -369,6 +568,67 @@ function clearPath() {
 </template>
 
 <style scoped>
+.workorder-playback {
+  margin-bottom: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 92% 10%, color-mix(in srgb, var(--cyan) 10%, transparent), transparent 34%),
+    var(--fill-1);
+}
+.playback-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.playback-copy { display: grid; gap: 3px; min-width: 0; }
+.playback-copy strong { color: var(--text); font-family: var(--font-title); font-size: 15px; }
+.playback-copy span { color: var(--muted); font-size: 11px; }
+.playback-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.playback-speed { width: 82px; min-height: 34px; }
+.playback-status {
+  display: grid;
+  grid-template-columns: minmax(210px, 0.8fr) minmax(0, 1.2fr);
+  gap: 16px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.playback-current { display: grid; gap: 2px; min-width: 0; }
+.playback-current span { color: var(--muted); font-size: 10px; }
+.playback-current strong { overflow: hidden; color: var(--text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.playback-current small { color: var(--text-soft); font-size: 10.5px; }
+.playback-progress-wrap { display: grid; gap: 5px; }
+.playback-progress-track { height: 8px; overflow: hidden; border-radius: 999px; background: var(--track-bg-deep); }
+.playback-progress-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), var(--green)); transition: width 100ms linear; }
+.playback-progress-meta { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 10px; }
+.playback-progress-meta strong { color: var(--text-soft); font-family: var(--font-mono); }
+.playback-hint { margin: 9px 0 0; color: var(--muted); font-size: 10.5px; }
+.route-group { transition: opacity 160ms ease; }
+.route-completed { opacity: .3; }
+.route-upcoming { opacity: .12; }
+.route-playing { opacity: 1; }
+.route-playing .map-route { stroke-width: 6px; filter: drop-shadow(0 0 5px currentColor); }
+.playback-marker { pointer-events: none; }
+.playback-marker-pulse { fill: currentColor; opacity: .16; animation: playback-pulse 1.45s ease-out infinite; }
+.playback-marker-ring { fill: currentColor; opacity: .32; }
+.playback-marker-core { fill: currentColor; stroke: var(--map-node-stroke); stroke-width: 2px; filter: drop-shadow(0 0 7px currentColor); }
+.playback-marker-label {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  paint-order: stroke;
+  stroke: var(--map-node-stroke);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+@keyframes playback-pulse {
+  0% { opacity: .24; transform: scale(.7); transform-origin: center; }
+  100% { opacity: 0; transform: scale(1.5); transform-origin: center; }
+}
+@media (max-width: 760px) {
+  .playback-head { align-items: flex-start; flex-direction: column; }
+  .playback-actions { width: 100%; }
+  .playback-status { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+}
 .map-route-deadhead {
   fill: none;
   stroke-width: 3;
