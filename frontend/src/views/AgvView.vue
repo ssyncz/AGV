@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -59,7 +60,7 @@ async function changeStatus(agv, event) {
                 </select>
               </td>
             </tr>
-            <tr v-if="!filtered.length"><td colspan="9"><div class="empty">没有匹配的 AGV</div></td></tr>
+            <tr v-if="!filtered.length"><td colspan="9"><InkEmptyState image="dispatch" title="没有匹配的 AGV" /></td></tr>
           </tbody>
         </table>
       </div>

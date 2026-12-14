@@ -8,8 +8,8 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
-from statsmodels.tsa.statespace.sarimax import SARIMAX
-from statsmodels.tsa.stattools import adfuller
+
+from .arima import fit_arima
 
 
 MODEL_LABELS = {
@@ -302,30 +302,6 @@ def _holt_winters_forecast(
     return np.asarray(forecast, dtype=float)
 
 
-def _arima_forecast(
-    values: np.ndarray,
-    horizon: int,
-    params: dict | None = None,
-) -> np.ndarray:
-    params = params or {}
-    order = tuple(params.get("order", (1, 1, 1)))
-    seasonal_order = tuple(params.get("seasonal_order", (0, 0, 0, 0)))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        model = SARIMAX(
-            values,
-            order=order,
-            seasonal_order=seasonal_order,
-            enforce_stationarity=False,
-            enforce_invertibility=False,
-        )
-        fitted = model.fit(disp=False, maxiter=60)
-        if not fitted.mle_retvals.get("converged", False):
-            raise ValueError("ARIMA 参数估计未收敛")
-        forecast = fitted.get_forecast(steps=horizon).predicted_mean
-    return np.asarray(forecast, dtype=float)
-
-
 def _lightgbm_vector(history: np.ndarray, when: pd.Timestamp) -> list[float]:
     """单个时间点的特征向量（训练与推理共用，保证口径一致）。
 
@@ -458,38 +434,6 @@ def _model_parameter_candidates(
                     )
         return candidates
 
-    if model_name == "arima":
-        max_order = 2 if value_count >= 80 else 1
-        differencing_order = 0
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            try:
-                differencing_order = (
-                    0 if adfuller(values, autolag="AIC")[1] <= 0.05 else 1
-                )
-            except (ValueError, TypeError):
-                differencing_order = 1
-        orders = [
-            (p, differencing_order, q)
-            for p in range(max_order + 1)
-            for q in range(max_order + 1)
-        ]
-        seasonal_orders = [(0, 0, 0, 0)]
-        # Long seasonal periods greatly increase the SARIMA state dimension.
-        if 1 < period <= 12 and value_count >= 2 * period + 7:
-            seasonal_orders.extend(
-                [
-                    (0, 1, 1, period),
-                    (1, 1, 0, period),
-                    (1, 1, 1, period),
-                ]
-            )
-        return [
-            {"order": list(order), "seasonal_order": list(seasonal_order)}
-            for order in orders
-            for seasonal_order in seasonal_orders
-        ]
-
     if model_name == "lightgbm":
         return [
             {"n_estimators": trees, "learning_rate": rate, "num_leaves": leaves}
@@ -551,8 +495,6 @@ def _fit_forecast(
         )
     if model_name == "holt_winters":
         return _holt_winters_forecast(values, horizon, seasonal_period, params)
-    if model_name == "arima":
-        return _arima_forecast(values, horizon, params)
     if model_name == "lightgbm":
         return _lightgbm_forecast(
             values,
@@ -596,14 +538,25 @@ def _tune_model(
     best_params = best_metrics = None
     last_error = None
     for params in candidates:
+        predictions = []
+        squared_errors = np.zeros_like(actual)
         try:
-            predicted = np.concatenate([predict(start, params) for start in starts])
+            for index, start in enumerate(starts):
+                prediction = predict(start, params)
+                predictions.append(prediction)
+                window = slice(index * horizon, (index + 1) * horizon)
+                squared_errors[window] = (actual[window] - prediction) ** 2
+                # Unscored windows can only add error. Keep ties for the MAPE comparison.
+                if best_metrics is not None and (
+                    round(sqrt(np.mean(squared_errors)), 4) > best_metrics["rmse"]
+                ):
+                    break
+            else:
+                score = _metrics(actual, np.concatenate(predictions))
+                if best_metrics is None or _rank(score) < _rank(best_metrics):
+                    best_params, best_metrics = params, score
         except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
             last_error = exc
-            continue
-        score = _metrics(actual, predicted)
-        if best_metrics is None or _rank(score) < _rank(best_metrics):
-            best_params, best_metrics = params, score
     if best_params is None:
         raise DemandForecastError(str(last_error or "没有可用的候选参数"))
     return best_params, best_metrics
@@ -691,6 +644,44 @@ def _checked_prediction(
     return np.maximum(forecast, 0.0)
 
 
+def _evaluate_arima(values, dates, validation_horizon, horizon, period):
+    """Score three rolling forecasts and diagnose a separate full-history fit."""
+    frequency = pd.infer_freq(dates)
+    if frequency is None:
+        raise DemandForecastError("ARIMA 需要等间隔日期，请按固定日、周或月频率整理序列，补齐缺期后重试。")
+    offset = pd.tseries.frequencies.to_offset(frequency)
+    if isinstance(offset, pd.offsets.BusinessDay):
+        period = 5
+
+    start = len(values) - BACKTEST_FOLDS * validation_horizon
+    predictions = []
+    fold_metrics = []
+    for index in range(start, len(values), validation_horizon):
+        end = index + validation_horizon
+        prediction, params, diagnostics = fit_arima(values[:index], validation_horizon, period)
+        predictions.append(prediction)
+        fold_metrics.append({
+            "start": dates[index].date().isoformat(),
+            "end": dates[end - 1].date().isoformat(),
+            "params": params,
+            "diagnostic_status": diagnostics["status"],
+            **_metrics(values[index:end], prediction),
+        })
+
+    prediction, params, diagnostics = fit_arima(values, horizon, period)
+    diagnostics["frequency"] = frequency
+    future_dates = pd.date_range(start=dates[-1] + offset, periods=horizon, freq=offset)
+    metrics = {
+        **_metrics(values[start:], np.concatenate(predictions)),
+        "params": params,
+        "param_label": _parameter_label("arima", params, period),
+        "fit_selection": "residual_diagnostics_then_aic",
+        "fold_metrics": fold_metrics,
+        "diagnostics": diagnostics,
+    }
+    return metrics, prediction, future_dates, period
+
+
 def forecast_demand(
     history: Iterable[dict] | pd.DataFrame,
     horizon: int = 14,
@@ -722,20 +713,34 @@ def forecast_demand(
     future_dates = pd.date_range(start=next_date, periods=horizon, freq=date_freq)
 
     candidates = {}
+    arima_result = None
     for candidate in candidate_models:
         try:
-            candidates[candidate] = _evaluate_model(
-                candidate, values, dates, validation_horizon, frequency, seasonal_period, ma_window,
-            )
+            if candidate == "arima":
+                arima_result = _evaluate_arima(values, dates, validation_horizon, horizon, seasonal_period)
+                candidates[candidate] = arima_result[0]
+            else:
+                candidates[candidate] = _evaluate_model(
+                    candidate, values, dates, validation_horizon, frequency, seasonal_period, ma_window,
+                )
         except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
             candidates[candidate] = {"mae": None, "rmse": None, "mape": None, "error": str(exc)}
 
-    ranked = sorted(
-        (name for name, metrics in candidates.items() if metrics["rmse"] is not None),
-        key=lambda name: _rank(candidates[name]),
-    )
+    eligible = []
+    for name, metrics in candidates.items():
+        if metrics["rmse"] is None:
+            continue
+        if model == "auto" and name == "arima" and metrics["diagnostics"]["status"].startswith("residuals_"):
+            metrics["selection_warning"] = "完整序列的残差检验未通过或无法确认，自动选型已跳过此模型。"
+            continue
+        eligible.append(name)
+    ranked = sorted(eligible, key=lambda name: _rank(candidates[name]))
     for selected_model in ranked:
         selected_params = candidates[selected_model]["params"]
+        if selected_model == "arima":
+            _, future_values, future_dates, seasonal_period = arima_result
+            frequency = candidates[selected_model]["diagnostics"]["frequency"]
+            break
         try:
             future_values = _checked_prediction(
                 selected_model, values, dates, future_dates, seasonal_period, ma_window, selected_params,
@@ -776,7 +781,7 @@ def forecast_demand(
         "metrics": selected_metrics,
         "selected_params": selected_params,
         "tuning": {
-            "strategy": "nested_rolling_origin",
+            "strategy": "rolling_origin" if selected_model == "arima" else "nested_rolling_origin",
             "folds": BACKTEST_FOLDS,
             "validation_horizon": validation_horizon,
             "selection_metric": "rmse",
