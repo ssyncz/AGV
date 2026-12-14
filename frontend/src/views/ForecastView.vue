@@ -49,6 +49,12 @@ const stepTitle = computed(() => ({
   routes: '路线配置',
   schedule: '生产排程',
 })[pageStep.value])
+const backStep = computed(() => pageStep.value === 'schedule' ? 'plan' : pageStep.value === 'plan' ? 'result' : 'forecast')
+const backLabel = computed(() => ({
+  result: '← 返回预测配置',
+  plan: '← 返回预测结果',
+  schedule: '← 返回生产计划',
+})[pageStep.value] || '← 返回订单预测')
 
 function isoLocalDate(offsetDays = 0) {
   const value = new Date()
@@ -439,6 +445,30 @@ function openRuns() {
   loadRuns()
 }
 
+async function viewRun(run) {
+  try {
+    const record = await api.forecastRun(run.id)
+    result.value = {
+      ...record,
+      record_id: record.id,
+      selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
+      model_requested: record.model_name,
+      metrics: {
+        mae: record.mae,
+        rmse: record.rmse,
+        mape: record.mape,
+      },
+      candidate_metrics: record.metrics || {},
+    }
+    planResult.value = null
+    scheduleResult.value = null
+    subTab.value = 'predict'
+    await router.push({ path: '/forecast', query: { step: 'result' } })
+  } catch (err) {
+    notify(`预测记录加载失败：${err.message}`, 'error')
+  }
+}
+
 onMounted(() => {
   loadOverview()
   loadNodes()
@@ -532,8 +562,8 @@ onUnmounted(() => {
         <button
           v-else
           class="btn btn-sm"
-          @click="goStep(pageStep === 'schedule' ? 'plan' : 'forecast')"
-        >← 返回上一步</button>
+          @click="goStep(backStep)"
+        >{{ backLabel }}</button>
       </div>
     </div>
 
@@ -904,7 +934,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测总量</th><th>MAPE</th><th>时间</th></tr></thead>
+            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测总量</th><th>MAPE</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="run in runs" :key="run.id">
                 <td class="mono">{{ run.id }}</td>
@@ -916,8 +946,9 @@ onUnmounted(() => {
                 <td>{{ Math.round(run.predicted_total) }}</td>
                 <td>{{ run.mape }}%</td>
                 <td class="small">{{ formatTime(run.created_at) }}</td>
+                <td><button class="btn btn-sm" @click="viewRun(run)">查看曲线</button></td>
               </tr>
-              <tr v-if="!runs.length"><td colspan="9"><InkEmptyState image="forecast" :title="loadingRuns ? '正在读取预测记录…' : '暂无预测记录'" /></td></tr>
+              <tr v-if="!runs.length"><td colspan="10"><InkEmptyState image="forecast" :title="loadingRuns ? '正在读取预测记录…' : '暂无预测记录'" /></td></tr>
             </tbody>
           </table>
         </div>

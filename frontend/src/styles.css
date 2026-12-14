@@ -572,16 +572,7 @@ html[data-theme="dark"] .sidebar::after { filter: invert(1) grayscale(1); mix-bl
   background: linear-gradient(90deg, var(--accent, var(--cyan)), color-mix(in srgb, var(--accent, var(--cyan)) 20%, transparent));
 }
 .stat-card::after {
-  content: "";
-  position: absolute;
-  width: 92px;
-  height: 92px;
-  top: -52px;
-  right: -38px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 22%, transparent);
-  box-shadow: 0 0 0 16px color-mix(in srgb, var(--accent, var(--cyan)) 5%, transparent);
-  pointer-events: none;
+  display: none;
 }
 .stat-label { display: flex; align-items: center; gap: 9px; color: var(--text-soft); font-size: var(--type-label); font-weight: 600; }
 .stat-value {

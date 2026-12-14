@@ -1,11 +1,12 @@
 <script setup>
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 
 const emit = defineEmits(['notify'])
 const route = useRoute()
+const router = useRouter()
 
 const MODES = [
   { key: 'crack', label: '表面裂纹检测', groups: ['crack', 'free'] },
@@ -30,6 +31,7 @@ const overview = ref({})
 const algoStatus = ref(null)
 const records = ref([])
 const recordFilter = ref('')
+const recordStatusFilter = ref('')
 const workOrders = ref([])
 const selectedWorkOrderId = ref('')
 
@@ -38,6 +40,7 @@ const running = ref(false)
 const loadingRecords = ref(false)
 const error = ref('')
 const result = ref(null)
+const resultPage = computed(() => route.query.step === 'result')
 
 const crackAlgorithm = ref('frangi')
 const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.84, min_area: 8, min_coverage: 0.0002, max_side: 512 })
@@ -94,6 +97,8 @@ const previewUrl = computed(() => {
 })
 const objects = computed(() => result.value?.objects || [])
 const linkableWorkOrders = computed(() => workOrders.value.filter((item) => !['completed', 'cancelled'].includes(item.status)))
+const filteredRecords = computed(() => records.value.filter((record) =>
+  !recordStatusFilter.value || record.quality_result === recordStatusFilter.value))
 
 watch(mode, () => {
   sampleGroup.value = groups.value[0]
@@ -217,7 +222,8 @@ async function runDetect() {
       : `检测完成，用时 ${result.value.elapsed_ms} ms`)
     await loadOverview()
     await loadWorkOrders()
-    if (records.value.length) await loadRecords()
+    await loadRecords()
+    await router.replace({ path: '/vision', query: { step: 'result' } })
   } catch (err) {
     error.value = err.message
     notify(err.message, 'error')
@@ -240,7 +246,13 @@ async function removeRecord(record) {
 
 function openRecords() {
   subTab.value = 'records'
+  router.push({ path: '/vision' })
   loadRecords()
+}
+
+function openDetection() {
+  subTab.value = 'detect'
+  router.push({ path: '/vision' })
 }
 
 onMounted(() => {
@@ -262,21 +274,27 @@ onUnmounted(() => {
         <div class="panel-title">视觉检测</div>
       </div>
       <div class="toolbar-right">
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'detect' }" @click="subTab = 'detect'">在线检测</button>
+        <button v-if="subTab === 'detect' && resultPage" class="btn btn-sm" @click="openDetection">← 返回检测配置</button>
+        <button v-else-if="subTab === 'records'" class="btn btn-sm" @click="openDetection">← 返回在线检测</button>
+        <button v-else class="btn btn-sm btn-primary" @click="openDetection">在线检测</button>
         <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRecords">检测记录</button>
       </div>
     </div>
 
     <div class="panel-body">
-      <div class="grid stats-grid">
+      <div v-if="!resultPage" class="grid stats-grid">
         <div class="mini-stat panel"><span>累计检测</span><strong>{{ overview.total || 0 }}</strong></div>
         <div class="mini-stat panel"><span>裂纹检出率</span><strong>{{ overview.crack_hit_rate || 0 }}%</strong></div>
         <div class="mini-stat panel"><span>平均耗时</span><strong>{{ overview.average_elapsed_ms || 0 }} ms</strong></div>
         <div class="mini-stat panel"><span>内置数据集</span><strong class="vision-mini-value">{{ datasetCounts }}</strong></div>
       </div>
 
-      <div v-if="subTab === 'detect'" class="grid vision-grid mt-16">
-        <section class="panel">
+      <div
+        v-if="subTab === 'detect'"
+        class="grid vision-grid mt-16"
+        :class="{ 'vision-config-stage': !resultPage, 'vision-result-stage': resultPage }"
+      >
+        <section v-if="!resultPage" class="panel">
           <div class="panel-head"><div><div class="panel-title">检测配置</div></div></div>
           <div class="panel-body">
             <div class="form-grid">
@@ -446,7 +464,7 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section class="panel">
+        <section v-if="resultPage && result" class="panel">
           <div class="panel-head">
             <div><div class="panel-title">检测结果</div></div>
             <span v-if="result" class="tag">{{ result.task_type === 'crack' ? '裂纹检测' : result.task_type === 'defect' ? '缺陷检测' : '工件识别' }}</span>
@@ -556,6 +574,7 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
+      <div v-if="subTab === 'detect' && resultPage && !result" class="empty mt-16">暂无检测结果，请返回检测配置重新执行。</div>
 
       <div v-else class="mt-16">
         <div class="section-toolbar toolbar-row">
@@ -566,11 +585,17 @@ onUnmounted(() => {
               <option value="defect">缺陷分类</option>
               <option value="workpiece">工件识别</option>
             </select>
+            <select v-model="recordStatusFilter" class="select">
+              <option value="">全部质检状态</option>
+              <option value="pass">合格</option>
+              <option value="fail">不合格</option>
+              <option value="not_assessed">未评估</option>
+            </select>
             <button class="btn btn-sm" :disabled="loadingRecords" @click="loadRecords">
               {{ loadingRecords ? '加载中...' : '刷新记录' }}
             </button>
           </div>
-          <span class="muted small">共 {{ records.length }} 条记录</span>
+          <span class="muted small">共 {{ filteredRecords.length }} 条记录</span>
         </div>
         <div class="table-wrap mt-16">
           <table>
@@ -578,7 +603,7 @@ onUnmounted(() => {
               <tr><th>ID</th><th>工单</th><th>类型</th><th>来源</th><th>输入</th><th>判定</th><th>质检</th><th>数量</th><th>耗时</th><th>结果图</th><th>时间</th><th>操作</th></tr>
             </thead>
             <tbody>
-              <tr v-for="record in records" :key="record.id">
+              <tr v-for="record in filteredRecords" :key="record.id">
                 <td class="mono">{{ record.id }}</td>
                 <td><RouterLink v-if="record.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: record.work_order } }">{{ record.work_order_no }}</RouterLink><span v-else class="muted">--</span></td>
                 <td>{{ record.task_type_display }}</td>
@@ -588,11 +613,28 @@ onUnmounted(() => {
                 <td>{{ record.quality_result_display }}</td>
                 <td>{{ record.object_count }}</td>
                 <td>{{ record.elapsed_ms }} ms</td>
-                <td><img v-if="record.result_image_url" class="vision-thumb" :src="record.result_image_url" alt="结果缩略图" /></td>
+                <td>
+                  <a
+                    v-if="record.result_image_url"
+                    class="vision-thumb-link"
+                    :href="record.result_image_url"
+                    target="_blank"
+                    rel="noopener"
+                    title="打开结果原图"
+                  >
+                    <img class="vision-thumb" :src="record.result_image_url" alt="结果缩略图" />
+                  </a>
+                  <span v-else class="muted small">--</span>
+                </td>
                 <td class="small">{{ formatTime(record.created_at) }}</td>
-                <td><button class="btn btn-sm btn-danger" @click="removeRecord(record)">删除</button></td>
+                <td>
+                  <div class="table-actions">
+                    <a v-if="record.result_image_url" class="btn btn-sm" :href="record.result_image_url" target="_blank" rel="noopener">查看原图</a>
+                    <button class="btn btn-sm btn-danger" @click="removeRecord(record)">删除</button>
+                  </div>
+                </td>
               </tr>
-              <tr v-if="!records.length"><td colspan="12"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取检测记录…' : '暂无检测记录'" /></td></tr>
+              <tr v-if="!filteredRecords.length"><td colspan="12"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取检测记录…' : records.length ? '暂无符合筛选条件的检测记录' : '暂无检测记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -602,7 +644,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.vision-grid { grid-template-columns: minmax(0, 420px) minmax(0, 1fr); align-items: start; }
+.vision-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.vision-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vision-config-stage .form-grid .field.full { grid-column: 1 / -1; }
 .vision-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .vision-figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .vision-preview {
@@ -618,6 +662,8 @@ onUnmounted(() => {
   width: 66px; height: 44px; object-fit: cover; border-radius: 6px;
   border: 1px solid var(--line-strong);
 }
+.vision-thumb-link { display: inline-flex; border-radius: 7px; transition: transform 150ms ease, box-shadow 150ms ease; }
+.vision-thumb-link:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(20, 45, 54, 0.16); }
 .legend-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .mini-stat span { white-space: nowrap; }
 .vision-mini-value { font-size: 19px; white-space: nowrap; }
@@ -626,4 +672,10 @@ onUnmounted(() => {
 /* ---- 缺陷识别 top-3 概率条 ---- */
 .defect-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 .defect-bar-label { color: var(--text-soft); }
+@media (max-width: 980px) {
+  .vision-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .vision-config-stage .form-grid { grid-template-columns: 1fr; }
+}
 </style>

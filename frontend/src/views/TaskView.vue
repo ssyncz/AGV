@@ -215,7 +215,7 @@ async function runAction(task, action) {
   <section v-if="isGroupView" class="panel">
     <div class="panel-head">
       <div><div class="panel-title">按工单进入运输任务</div></div>
-      <span class="tag">{{ workOrderGroups.length }} 个工单入口</span>
+      <span class="tag">{{ workOrderGroups.length }} 个工单分组</span>
     </div>
     <div class="panel-body">
       <div v-if="workOrderGroups.length" class="workorder-entry-grid">
@@ -249,7 +249,7 @@ async function runAction(task, action) {
         <div class="panel-title">{{ workOrderFilter ? `工单 ${currentTaskGroup?.work_order_no || workOrderFilter}` : '生产计划运输任务' }}</div>
       </div>
       <div class="toolbar-right">
-        <RouterLink class="btn btn-sm" to="/tasks">返回工单入口</RouterLink>
+        <RouterLink class="btn btn-sm" to="/tasks">← 返回运输任务总览</RouterLink>
         <span v-if="planFilter" class="tag">计划 ID {{ planFilter }}</span>
         <span v-if="workOrderFilter" class="tag">工单 {{ currentTaskGroup?.work_order_no || workOrderFilter }}</span>
         <input v-model="query" class="input filter-input" placeholder="搜索任务、货物或 AGV..." />

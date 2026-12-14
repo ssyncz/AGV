@@ -164,7 +164,7 @@ export const api = {
   visionDefect: (payload) => postVision('/vision/algo/defect/', payload),
   visionDetectDefect: (payload) => postVision('/vision/detect/defect/', payload),
   visionDetect: (payload) => postVision('/vision/detect/', payload),
-  visionRecords: (query = '') => request(`/vision/records/${query}`),
+  visionRecords: (query = '') => request(`/vision/records/${query}`).then(unwrap),
   visionRecord: (id) => request(`/vision/records/${id}/`),
   deleteVisionRecord: (id) => request(`/vision/records/${id}/`, { method: 'DELETE' }),
   visionSampleImageUrl: (group, name) =>
@@ -178,6 +178,7 @@ export const api = {
   equipmentDatasetCompare: () => request('/equipment/algo/dataset-compare/'),
   equipmentDiagnose: (payload) => postVision('/equipment/diagnose/', payload),
   equipmentRecords: (query = '') => request(`/equipment/records/${query}`).then(unwrap),
+  equipmentRecord: (id) => request(`/equipment/records/${id}/`),
   deleteEquipmentRecord: (id) =>
     request(`/equipment/records/${id}/`, { method: 'DELETE' }),
   // 刀具与换刀闭环
@@ -218,5 +219,6 @@ export const api = {
   forecastSample: (days = 240) => request(`/forecast/sample/?days=${days}`),
   forecastPredict: (payload) => postVision('/forecast/predict/', payload),
   forecastRuns: (query = '') => request(`/forecast/runs/${query}`).then(unwrap),
+  forecastRun: (id) => request(`/forecast/runs/${id}/`),
   deleteForecastRun: (id) => request(`/forecast/runs/${id}/`, { method: 'DELETE' }),
 }

@@ -405,6 +405,21 @@ function openTools() {
   router.push({ path: '/equipment', query: { tab: 'tools' } })
 }
 
+async function viewRecord(record) {
+  try {
+    const detail = await api.equipmentRecord(record.id)
+    result.value = {
+      ...detail,
+      predicted_state_label: detail.state_display,
+      state_distribution: detail.state_counts || {},
+    }
+    subTab.value = 'diagnose'
+    await router.push({ path: '/equipment', query: { step: 'result' } })
+  } catch (err) {
+    notify(`诊断记录加载失败：${err.message}`, 'error')
+  }
+}
+
 // 深链接：/equipment?tab=tools 直达刀具与换刀
 if (route.query.tab === 'tools') {
   loadToolsView()
@@ -825,7 +840,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th></tr></thead>
+            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="record in records" :key="record.id">
                 <td class="mono">{{ record.id }}</td>
@@ -837,8 +852,9 @@ onUnmounted(() => {
                 <td>{{ (record.confidence * 100).toFixed(1) }}%</td>
                 <td>{{ record.rule_alerts.length }}</td>
                 <td class="small">{{ formatTime(record.created_at) }}</td>
+                <td><button class="btn btn-sm" @click="viewRecord(record)">查看曲线</button></td>
               </tr>
-              <tr v-if="!records.length"><td colspan="9"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
+              <tr v-if="!records.length"><td colspan="10"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
             </tbody>
           </table>
         </div>
