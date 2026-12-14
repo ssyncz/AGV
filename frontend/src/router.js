@@ -9,6 +9,7 @@ import ForecastView from './views/ForecastView.vue'
 import MapView from './views/MapView.vue'
 import MasterDataView from './views/MasterDataView.vue'
 import ProductionPlanView from './views/ProductionPlanView.vue'
+import PresentationView from './views/PresentationView.vue'
 import TaskView from './views/TaskView.vue'
 import VisionView from './views/VisionView.vue'
 import WorkOrderView from './views/WorkOrderView.vue'
@@ -22,6 +23,12 @@ const routes = [
   { path: '/dispatch', name: 'dispatch', component: DispatchView, meta: { title: 'AGV 调度' } },
   { path: '/tasks', name: 'tasks', component: TaskView, meta: { title: '运输任务' } },
   { path: '/map', name: 'map', component: MapView, meta: { title: '地图监控' } },
+  {
+    path: '/presentation',
+    name: 'presentation',
+    component: PresentationView,
+    meta: { title: '异常闭环演示', immersive: true },
+  },
   { path: '/plans', name: 'plans', component: ProductionPlanView, meta: { title: '生产计划' } },
   { path: '/agvs', name: 'agvs', component: AgvView, meta: { title: 'AGV 管理' } },
   { path: '/equipment', name: 'equipment', component: EquipmentView, meta: { title: '设备监测' } },

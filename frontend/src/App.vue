@@ -112,6 +112,7 @@ const currentTitle = computed(() => {
   if (route.path === '/work-orders' && route.query.work_order) return '工单详情'
   return route.meta.title || '运营平台'
 })
+const immersiveRoute = computed(() => route.meta.immersive === true)
 const currentNavItem = computed(() =>
   navigation.find((item) =>
     item.path === route.path
@@ -218,7 +219,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-frame">
+  <div class="app-frame" :class="{ 'immersive-mode': immersiveRoute }">
     <div class="titlebar">
       <div class="titlebar-title">{{ currentTitle }} — 刀剑如梦</div>
       <div class="titlebar-side">
@@ -332,6 +333,28 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.app-frame.immersive-mode {
+  height: 100vh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #f3efe3;
+}
+
+.app-frame.immersive-mode .titlebar,
+.app-frame.immersive-mode .sidebar,
+.app-frame.immersive-mode .main-head {
+  display: none;
+}
+
+.app-frame.immersive-mode .app-shell,
+.app-frame.immersive-mode .main-area {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
 .main-head {
   position: sticky;
   top: 0;
@@ -398,8 +421,10 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--muted);
+  font-family: var(--font-kai);
   font-size: 13px;
   font-weight: 650;
+  letter-spacing: 0.035em;
   white-space: nowrap;
   text-decoration: none;
   transition: color 150ms ease, border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
@@ -422,11 +447,27 @@ onUnmounted(() => {
   padding-top: 3px;
 }
 
+.sidebar .brand-title,
+.sidebar .brand-subtitle,
+.sidebar .sidebar-nav .nav-item,
+.sidebar .sidebar-foot strong,
+.sidebar .sidebar-foot span {
+  color: #000;
+}
+
+.sidebar .brand-title {
+  font-size: 20px;
+}
+
+.sidebar .brand-subtitle {
+  font-size: 13px;
+}
+
 .sidebar-nav .nav-item {
   min-height: 48px;
   padding: 10px 12px;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
 }
 
 .sidebar-nav .nav-icon {
@@ -448,7 +489,21 @@ onUnmounted(() => {
 
 .sidebar-nav .nav-item.active,
 .sidebar-nav .nav-item.router-link-active {
+  color: #000;
   font-weight: 700;
+}
+
+.sidebar-nav .nav-item:hover {
+  color: #000;
+}
+
+.sidebar .sidebar-foot strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sidebar .sidebar-status-text {
+  font-size: 14px;
 }
 
 .sidebar-toggle {
@@ -461,7 +516,7 @@ onUnmounted(() => {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 9px;
-  color: var(--muted);
+  color: #000;
   background: var(--btn-bg);
   box-shadow: var(--btn-shadow);
   font-size: 20px;
@@ -471,7 +526,7 @@ onUnmounted(() => {
 }
 
 .sidebar-toggle:hover {
-  color: var(--nav-active-fg);
+  color: #000;
   border-color: var(--nav-active-line);
   background: var(--nav-hover-bg);
 }
@@ -481,6 +536,8 @@ onUnmounted(() => {
 }
 
 .sidebar {
+  flex-basis: 272px;
+  width: 272px;
   transition: flex-basis 180ms ease, width 180ms ease, padding 180ms ease;
 }
 

@@ -224,6 +224,21 @@ python run_project.py
 
 在 PyCharm 中也可以直接运行 `.run/AGV Full Project.run.xml`（运行配置名为 AGV Full Project）。该配置的解释器为 `pmp`，与手动启动使用的环境一致；如果 PyCharm 里换成了别的解释器，会出现依赖缺失或 `Couldn't import Django` 之类的报错。
 
+### 异常闭环答辩演示
+
+启动前后端后，重建独立的演示工单和专用 AGV：
+
+```powershell
+python manage.py presentation_demo --rebuild
+```
+
+然后打开 http://127.0.0.1:5173/#/presentation 。页面会真实调用调度、运输、工序、视觉质检和告警接口，依次展示运输执行、质检不合格、工单阻塞、告警确认、复检恢复和最终完成。
+
+- 演示数据使用固定工单 `WO-DEMO-AGV-CLOSED` 和车辆 `AGV-DEMO`，不影响普通工单或真实车队。
+- `python manage.py presentation_demo --cleanup` 只清理该演示场景。
+- 每次重新演示前执行 `--rebuild`，即可恢复到 S10 → S1 待调度状态。
+- 页面支持暂停和路线重播；在 `prefers-reduced-motion` 环境下自动使用静态路线进度。
+
 ## 7. 手动启动后端
 
 在项目根目录执行：

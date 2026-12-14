@@ -1,5 +1,7 @@
 from datetime import timedelta
+from io import StringIO
 
+from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -310,3 +312,59 @@ class OperationsApiTests(TestCase):
         response = self.client.get("/api/v1/operations/command-center/")
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(response.data["kpis"]["work_order_total"], 1)
+
+
+class PresentationDemoCommandTests(TestCase):
+    def setUp(self):
+        MapNode.objects.create(
+            code="S10",
+            name="工作站 S10",
+            node_type=MapNode.NodeType.PICKUP,
+            x=2,
+            y=7,
+        )
+        MapNode.objects.create(
+            code="S1",
+            name="工作站 S1",
+            node_type=MapNode.NodeType.DROPOFF,
+            x=11,
+            y=3,
+        )
+
+    def test_rebuild_is_idempotent_and_cleanup_is_scoped(self):
+        normal_order = WorkOrder.objects.create(title="普通工单")
+        normal_agv_node = MapNode.objects.create(
+            code="NORMAL",
+            name="普通车辆节点",
+            x=0,
+            y=0,
+        )
+        normal_agv = AGV.objects.create(
+            code="AGV-NORMAL",
+            name="普通车辆",
+            current_node=normal_agv_node,
+        )
+
+        for _ in range(2):
+            call_command("presentation_demo", "--rebuild", stdout=StringIO())
+
+        self.assertEqual(
+            WorkOrder.objects.filter(order_no="WO-DEMO-AGV-CLOSED").count(),
+            1,
+        )
+        demo_order = WorkOrder.objects.get(order_no="WO-DEMO-AGV-CLOSED")
+        self.assertEqual(demo_order.status, WorkOrder.Status.RELEASED)
+        self.assertEqual(demo_order.transport_tasks.count(), 1)
+        self.assertTrue(AGV.objects.filter(code="AGV-DEMO").exists())
+        self.assertTrue(WorkOrder.objects.filter(pk=normal_order.pk).exists())
+        self.assertTrue(AGV.objects.filter(pk=normal_agv.pk).exists())
+
+        call_command("presentation_demo", "--cleanup", stdout=StringIO())
+
+        self.assertFalse(
+            WorkOrder.objects.filter(order_no="WO-DEMO-AGV-CLOSED").exists()
+        )
+        self.assertFalse(TransportTask.objects.filter(work_order_id=demo_order.id).exists())
+        self.assertFalse(AGV.objects.filter(code="AGV-DEMO").exists())
+        self.assertTrue(WorkOrder.objects.filter(pk=normal_order.pk).exists())
+        self.assertTrue(AGV.objects.filter(pk=normal_agv.pk).exists())
