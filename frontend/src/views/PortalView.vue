@@ -1,4 +1,5 @@
 ﻿<script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -102,7 +103,7 @@ const promos = [
         <div class="journey-task-heading">
           <div class="journey-task-top">
             <strong class="journey-cargo">{{ task.cargo_name }}</strong>
-            <span class="journey-status">{{ task.status_display }}</span>
+            <StatusBadge :status="task.status" :label="task.status_display" />
           </div>
           <div>
             <label v-if="journeyTasks.length > 1" class="task-picker">
@@ -268,10 +269,6 @@ const promos = [
 .journey-task-heading, .task-picker { display: grid; gap: 5px; min-width: 0; }
 .journey-task-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
 .journey-cargo { font-size: 14px; overflow-wrap: anywhere; }
-.journey-status {
-  padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px;
-  color: var(--task-mark); font-size: 11px; font-weight: 650;
-}
 .journey-id, .task-picker { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .journey-id { font-family: var(--font-mono); }
 .task-picker select {

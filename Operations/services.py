@@ -11,6 +11,7 @@ from .models import (
     AuditLog,
     Equipment,
     ExecutionEvent,
+    FirstArticlePlan,
     OperationStep,
     OperationEvent,
     Product,
@@ -252,6 +253,9 @@ def complete_operation_step(
         work_order = WorkOrder.objects.select_for_update().get(pk=step.work_order_id)
         if step.status != OperationStep.Status.IN_PROGRESS:
             raise OperationError("只有执行中的工序可以完成。")
+        plan = getattr(step, "first_article", None)
+        if plan is not None and plan.status != FirstArticlePlan.Status.PASS:
+            raise OperationError("首件尚未放行，请完成首件检验后再结束加工工序。")
         from SchedulingDecision.models import TransportTask
 
         if step.transport_tasks.filter(

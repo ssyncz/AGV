@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -610,7 +611,7 @@ onUnmounted(() => {
                 <td>{{ record.source_display }}</td>
                 <td><span class="cell-main mono small">{{ record.input_name || '--' }}</span></td>
                 <td>{{ record.verdict }}</td>
-                <td>{{ record.quality_result_display }}</td>
+                <td><StatusBadge :status="record.quality_result" :label="record.quality_result_display" /></td>
                 <td>{{ record.object_count }}</td>
                 <td>{{ record.elapsed_ms }} ms</td>
                 <td>

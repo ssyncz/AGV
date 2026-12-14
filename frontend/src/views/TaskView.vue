@@ -228,13 +228,17 @@ async function runAction(task, action) {
             <span class="workorder-entry-arrow">→</span>
           </div>
           <div class="workorder-entry-stats">
-            <div><span>任务</span><strong>{{ group.tasks.length }}</strong></div>
-            <div><span>已排程</span><strong>{{ group.scheduledCount }}</strong></div>
-            <div><span>待调度</span><strong>{{ group.pendingCount }}</strong></div>
-            <div><span>已完成</span><strong>{{ group.completedCount }}</strong></div>
+            <div class="tone-neutral"><span>任务</span><strong>{{ group.tasks.length }}</strong></div>
+            <div class="tone-blue"><span>已排程</span><strong>{{ group.scheduledCount }}</strong></div>
+            <div class="tone-amber"><span>待调度</span><strong>{{ group.pendingCount }}</strong></div>
+            <div class="tone-green"><span>已完成</span><strong>{{ group.completedCount }}</strong></div>
           </div>
           <div class="workorder-entry-foot">
-            <span class="badge badge-assigned">{{ group.assignedCount + group.inProgressCount }} 个执行中/已分配</span>
+            <div class="workorder-entry-status">
+              <StatusBadge v-if="group.pendingCount" status="pending" :label="`${group.pendingCount} 待调度`" />
+              <StatusBadge v-if="group.assignedCount + group.inProgressCount" status="in_progress" :label="`${group.assignedCount + group.inProgressCount} 执行中`" />
+              <StatusBadge v-if="group.completedCount" status="completed" :label="`${group.completedCount} 已完成`" />
+            </div>
             <span class="link-btn">{{ group.scheduleRunCount }} 个排期 · 查看任务顺序</span>
           </div>
         </RouterLink>
@@ -260,12 +264,12 @@ async function runAction(task, action) {
     </div>
     <div class="panel-body">
       <div v-if="currentTaskGroup" class="workorder-context-strip">
-        <div><span>工单任务总数</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
-        <div><span>排期批次</span><strong>{{ currentTaskGroup.scheduleRunCount }}</strong></div>
-        <div><span>已生成调度顺序</span><strong>{{ currentTaskGroup.scheduledCount }}</strong></div>
-        <div><span>待调度</span><strong>{{ currentTaskGroup.pendingCount }}</strong></div>
-        <div><span>已分配/执行中</span><strong>{{ currentTaskGroup.assignedCount + currentTaskGroup.inProgressCount }}</strong></div>
-        <div><span>已完成</span><strong>{{ currentTaskGroup.completedCount }}</strong></div>
+        <div class="tone-neutral"><span>工单任务总数</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
+        <div class="tone-blue"><span>排期批次</span><strong>{{ currentTaskGroup.scheduleRunCount }}</strong></div>
+        <div class="tone-blue"><span>已生成调度顺序</span><strong>{{ currentTaskGroup.scheduledCount }}</strong></div>
+        <div class="tone-amber"><span>待调度</span><strong>{{ currentTaskGroup.pendingCount }}</strong></div>
+        <div class="tone-purple"><span>已分配/执行中</span><strong>{{ currentTaskGroup.assignedCount + currentTaskGroup.inProgressCount }}</strong></div>
+        <div class="tone-green"><span>已完成</span><strong>{{ currentTaskGroup.completedCount }}</strong></div>
       </div>
       <div v-if="selectedPlanIds.length" class="section-toolbar mt-12">
         <span class="muted small">当前计划：{{ selectedPlanIds.join(' / ') }}</span>
@@ -341,20 +345,28 @@ async function runAction(task, action) {
 
 <style scoped>
 .workorder-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.workorder-entry { display: grid; gap: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
+.workorder-entry { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-entry:hover { border-color: var(--accent-line); background: var(--fill-2); transform: translateY(-1px); }
 .workorder-entry-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .workorder-entry-no { color: var(--text); font-size: 14px; font-weight: 800; }
 .workorder-entry-arrow { color: var(--cyan); font-size: 21px; line-height: 1; }
-.workorder-entry-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
-.workorder-entry-stats > div { display: grid; gap: 4px; padding: 9px; border-radius: 8px; background: var(--fill-2); }
-.workorder-entry-stats span { color: var(--muted); font-size: 12px; }
-.workorder-entry-stats strong { font-size: 16px; }
+.workorder-entry-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.workorder-entry-stats > div { --metric-tone: var(--text-soft); display: grid; gap: 5px; padding: 12px; border: 1px solid color-mix(in srgb, var(--metric-tone) 38%, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--metric-tone) 9%, var(--ink-surface)); }
+.workorder-entry-stats .tone-blue { --metric-tone: var(--blue); }
+.workorder-entry-stats .tone-amber { --metric-tone: var(--amber); }
+.workorder-entry-stats .tone-green { --metric-tone: var(--green); }
+.workorder-entry-stats span { color: var(--metric-label-fg); font-size: 12px; font-weight: 700; }
+.workorder-entry-stats strong { color: var(--metric-tone); font-size: 19px; }
 .workorder-entry-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.workorder-context-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); }
-.workorder-context-strip > div { display: grid; gap: 3px; }
-.workorder-context-strip span { color: var(--muted); font-size: 12px; }
-.workorder-context-strip strong { font-size: 15px; }
+.workorder-entry-status { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.workorder-context-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1); }
+.workorder-context-strip > div { --metric-tone: var(--text-soft); display: grid; gap: 4px; padding: 10px 11px; border: 1px solid color-mix(in srgb, var(--metric-tone) 34%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--metric-tone) 8%, var(--ink-surface)); }
+.workorder-context-strip .tone-blue { --metric-tone: var(--blue); }
+.workorder-context-strip .tone-amber { --metric-tone: var(--amber); }
+.workorder-context-strip .tone-purple { --metric-tone: var(--purple); }
+.workorder-context-strip .tone-green { --metric-tone: var(--green); }
+.workorder-context-strip span { color: var(--metric-label-fg); font-size: 12px; font-weight: 700; }
+.workorder-context-strip strong { color: var(--metric-tone); font-size: 18px; }
 .dispatch-order-badge { display: inline-grid; place-items: center; min-width: 34px; padding: 4px 7px; border-radius: 8px; background: var(--tint-green); color: var(--ok-fg); font-size: 12px; font-weight: 800; }
 .schedule-run-stack { display: grid; gap: 14px; }
 .schedule-run-panel { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }
