@@ -256,20 +256,26 @@ function clearPath() {
               <g v-if="routeParts(route).startNode" class="route-mark">
                 <circle :cx="point(routeParts(route).startNode).x" :cy="point(routeParts(route).startNode).y" r="7"
                         fill="none" :stroke="routeColor(index)" stroke-width="2.5" />
-                <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 13"
-                      text-anchor="middle" class="map-node-label">出发</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).startNode).x - 32"
+                      :y="point(routeParts(route).startNode).y - 68" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 47"
+                      text-anchor="middle" class="route-label-text">出发</text>
               </g>
               <g v-if="routeParts(route).pickupNode" class="route-mark">
                 <rect :x="point(routeParts(route).pickupNode).x - 6" :y="point(routeParts(route).pickupNode).y - 6"
                       width="12" height="12" rx="3" fill="#55e08c" stroke="#04150c" stroke-width="2" />
-                <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 20"
-                      text-anchor="middle" class="map-node-label">取货</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).pickupNode).x - 32"
+                      :y="point(routeParts(route).pickupNode).y + 29" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 50"
+                      text-anchor="middle" class="route-label-text">取货</text>
               </g>
               <g v-if="routeParts(route).dropoffNode" class="route-mark">
                 <rect :x="point(routeParts(route).dropoffNode).x - 6" :y="point(routeParts(route).dropoffNode).y - 6"
                       width="12" height="12" rx="3" fill="#f3c04b" stroke="#04150c" stroke-width="2" />
-                <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 20"
-                      text-anchor="middle" class="map-node-label">放货</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).dropoffNode).x - 32"
+                      :y="point(routeParts(route).dropoffNode).y + 29" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 50"
+                      text-anchor="middle" class="route-label-text">放货</text>
               </g>
             </g>
             <polyline v-if="pathResult" class="map-route manual-route" :points="points(pathResult.route.nodes)" />
@@ -285,7 +291,7 @@ function clearPath() {
             <g v-for="(agv, index) in agvs" :key="agv.id" class="map-agv">
               <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="12" fill="var(--cyan)" opacity="0.2" />
               <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="6" fill="var(--cyan)" :style="{ stroke: 'var(--map-node-stroke)' }" stroke-width="2" />
-              <text :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle" :style="{ fill: 'var(--map-label)' }" font-size="10">{{ agv.code }}</text>
+              <text class="map-agv-label" :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle">{{ agv.code }}</text>
             </g>
             <g v-if="hoverTooltip" class="map-node-tooltip" pointer-events="none">
               <rect :x="hoverTooltip.x" :y="hoverTooltip.y" :width="hoverTooltip.width" height="30" rx="6" />
@@ -370,7 +376,31 @@ function clearPath() {
   stroke-linecap: round;
   opacity: 0.55;
 }
-.route-mark text { font-size: 12px; font-weight: 650; paint-order: stroke; stroke: rgba(4, 21, 12, 0.55); stroke-width: 3px; }
+.route-label-bg {
+  fill: var(--glass-strong);
+  stroke: var(--line-strong);
+  stroke-width: 1px;
+  filter: drop-shadow(0 3px 7px rgba(10, 30, 20, 0.2));
+}
+.route-label-text {
+  fill: var(--text);
+  font-size: 20px;
+  font-weight: 850;
+  letter-spacing: .03em;
+  paint-order: stroke;
+  stroke: var(--glass-strong);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.map-agv-label {
+  fill: var(--map-label);
+  font-size: 13px;
+  font-weight: 780;
+  paint-order: stroke;
+  stroke: var(--map-node-stroke);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 <style scoped>
 .route-navigation { display: grid; gap: 12px; }
 .route-order-buttons { display: grid; gap: 7px; max-height: 245px; overflow-y: auto; padding-right: 3px; }
