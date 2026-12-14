@@ -842,10 +842,14 @@ onUnmounted(() => resetPlayback())
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
   padding: 12px;
 }
+.workorder-playback { flex: 0 0 auto; }
 .map-workbench {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   display: grid;
