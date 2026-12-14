@@ -967,7 +967,7 @@ tr:hover td, tbody tr:hover { background: var(--row-hover); }
 @keyframes route-flow { to { stroke-dashoffset: -17; } }
 .map-grid-line { stroke: var(--map-grid-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map-node { stroke: var(--map-node-stroke); stroke-width: 3; }
-.map-node-label { fill: var(--map-label); font-size: 10px; font-weight: 600; }
+.map-node-label { fill: var(--map-label); font-size: 13px; font-weight: 750; paint-order: stroke; stroke: var(--map-node-stroke); stroke-width: 3.5px; stroke-linejoin: round; }
 .map-node-hit { fill: transparent; cursor: default; }
 .map-node-group:hover .map-node { stroke: var(--lime); stroke-width: 3; }
 .map-node-tooltip rect { fill: var(--map-tooltip-bg); stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; filter: var(--map-tooltip-shadow); }

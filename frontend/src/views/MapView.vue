@@ -72,24 +72,6 @@ const gridYs = computed(() => {
   return Array.from({ length: count + 1 }, (_, index) => extent.value.minY + index)
 })
 
-function axisSamples(values, limit = 6) {
-  if (values.length <= limit) return values
-  const selected = []
-  for (let index = 0; index < limit; index += 1) {
-    selected.push(values[Math.round((index / (limit - 1)) * (values.length - 1))])
-  }
-  return [...new Set(selected)]
-}
-
-const xAxisTicks = computed(() => axisSamples(gridXs.value))
-const yAxisTicks = computed(() => axisSamples(gridYs.value))
-
-function formatCoordinate(value) {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return '--'
-  return Number.isInteger(number) ? String(number) : number.toFixed(1)
-}
-
 const hoverTooltip = computed(() => {
   const node = hoveredNode.value
   if (!node) return null
@@ -250,35 +232,10 @@ function clearPath() {
         </div>
       </div>
       <div class="panel-body">
-        <div class="map-axis-summary">
-          <span><strong>横轴 X</strong>{{ formatCoordinate(extent.minX) }} → {{ formatCoordinate(extent.maxX) }}</span>
-          <span><strong>纵轴 Y</strong>{{ formatCoordinate(extent.minY) }} → {{ formatCoordinate(extent.maxY) }}</span>
-          <small>地图可横向滚动以查看完整坐标刻度</small>
-        </div>
         <div class="map-canvas warehouse-map">
-          <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图，横轴为 X 坐标，纵轴为 Y 坐标">
+          <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图">
             <line v-for="x in gridXs" :key="`v-${x}`" class="map-grid-line" :x1="coordinatePoint(x, extent.minY).x" :y1="coordinatePoint(x, extent.minY).y" :x2="coordinatePoint(x, extent.maxY).x" :y2="coordinatePoint(x, extent.maxY).y" />
             <line v-for="y in gridYs" :key="`h-${y}`" class="map-grid-line" :x1="coordinatePoint(extent.minX, y).x" :y1="coordinatePoint(extent.minX, y).y" :x2="coordinatePoint(extent.maxX, y).x" :y2="coordinatePoint(extent.maxX, y).y" />
-            <line :x1="padding" :x2="width - padding" :y1="height - padding" :y2="height - padding" class="map-axis-line" />
-            <line :x1="padding" :x2="padding" :y1="padding" :y2="height - padding" class="map-axis-line" />
-            <text
-              v-for="x in xAxisTicks"
-              :key="`x-label-${x}`"
-              :x="coordinatePoint(x, extent.minY).x"
-              :y="height - 16"
-              text-anchor="middle"
-              class="map-axis-tick"
-            >{{ formatCoordinate(x) }}</text>
-            <text
-              v-for="y in yAxisTicks"
-              :key="`y-label-${y}`"
-              x="17"
-              :y="coordinatePoint(extent.minX, y).y + 4"
-              text-anchor="middle"
-              class="map-axis-tick"
-            >{{ formatCoordinate(y) }}</text>
-            <text :x="width / 2" :y="height - 2" text-anchor="middle" class="map-axis-title">X 坐标</text>
-            <text x="18" y="13" text-anchor="middle" class="map-axis-title">Y 坐标</text>
             <line v-for="edge in edges" :key="edge.id" class="map-edge" :x1="point(edge.start_node).x" :y1="point(edge.start_node).y" :x2="point(edge.end_node).x" :y2="point(edge.end_node).y" />
             <rect v-for="item in obstacles" :key="item.id" class="map-obstacle" v-bind="obstacleRect(item)" rx="3" />
             <g v-for="(route, index) in visibleRoutes" :key="route.task_id" class="route-group">
@@ -299,20 +256,26 @@ function clearPath() {
               <g v-if="routeParts(route).startNode" class="route-mark">
                 <circle :cx="point(routeParts(route).startNode).x" :cy="point(routeParts(route).startNode).y" r="7"
                         fill="none" :stroke="routeColor(index)" stroke-width="2.5" />
-                <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 13"
-                      text-anchor="middle" class="map-node-label">出发</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).startNode).x - 32"
+                      :y="point(routeParts(route).startNode).y - 68" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).startNode).x" :y="point(routeParts(route).startNode).y - 47"
+                      text-anchor="middle" class="route-label-text">出发</text>
               </g>
               <g v-if="routeParts(route).pickupNode" class="route-mark">
                 <rect :x="point(routeParts(route).pickupNode).x - 6" :y="point(routeParts(route).pickupNode).y - 6"
                       width="12" height="12" rx="3" fill="#55e08c" stroke="#04150c" stroke-width="2" />
-                <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 20"
-                      text-anchor="middle" class="map-node-label">取货</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).pickupNode).x - 32"
+                      :y="point(routeParts(route).pickupNode).y + 29" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).pickupNode).x" :y="point(routeParts(route).pickupNode).y + 50"
+                      text-anchor="middle" class="route-label-text">取货</text>
               </g>
               <g v-if="routeParts(route).dropoffNode" class="route-mark">
                 <rect :x="point(routeParts(route).dropoffNode).x - 6" :y="point(routeParts(route).dropoffNode).y - 6"
                       width="12" height="12" rx="3" fill="#f3c04b" stroke="#04150c" stroke-width="2" />
-                <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 20"
-                      text-anchor="middle" class="map-node-label">放货</text>
+                <rect class="route-label-bg" :x="point(routeParts(route).dropoffNode).x - 32"
+                      :y="point(routeParts(route).dropoffNode).y + 29" width="64" height="30" rx="7" />
+                <text :x="point(routeParts(route).dropoffNode).x" :y="point(routeParts(route).dropoffNode).y + 50"
+                      text-anchor="middle" class="route-label-text">放货</text>
               </g>
             </g>
             <polyline v-if="pathResult" class="map-route manual-route" :points="points(pathResult.route.nodes)" />
@@ -328,7 +291,7 @@ function clearPath() {
             <g v-for="(agv, index) in agvs" :key="agv.id" class="map-agv">
               <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="12" fill="var(--cyan)" opacity="0.2" />
               <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="6" fill="var(--cyan)" :style="{ stroke: 'var(--map-node-stroke)' }" stroke-width="2" />
-              <text :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle" :style="{ fill: 'var(--map-label)' }" font-size="10">{{ agv.code }}</text>
+              <text class="map-agv-label" :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle">{{ agv.code }}</text>
             </g>
             <g v-if="hoverTooltip" class="map-node-tooltip" pointer-events="none">
               <rect :x="hoverTooltip.x" :y="hoverTooltip.y" :width="hoverTooltip.width" height="30" rx="6" />
@@ -406,27 +369,6 @@ function clearPath() {
 </template>
 
 <style scoped>
-.map-axis-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px 20px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--text-soft);
-  background: var(--fill-1);
-  font-size: 11px;
-}
-.map-axis-summary span { display: inline-flex; align-items: center; gap: 7px; }
-.map-axis-summary strong { color: var(--text); font-size: 10.5px; }
-.map-axis-summary small { margin-left: auto; color: var(--muted); }
-.warehouse-map { overflow: auto; }
-.warehouse-map svg { min-width: 760px; }
-.map-axis-line { stroke: var(--line-strong); stroke-width: 1; }
-.map-axis-tick { fill: var(--muted); font-family: var(--font-mono); font-size: 10px; font-variant-numeric: tabular-nums; }
-.map-axis-title { fill: var(--text-soft); font-family: var(--font-title); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
 .map-route-deadhead {
   fill: none;
   stroke-width: 3;
@@ -434,7 +376,31 @@ function clearPath() {
   stroke-linecap: round;
   opacity: 0.55;
 }
-.route-mark text { font-size: 12px; font-weight: 650; paint-order: stroke; stroke: rgba(4, 21, 12, 0.55); stroke-width: 3px; }
+.route-label-bg {
+  fill: var(--glass-strong);
+  stroke: var(--line-strong);
+  stroke-width: 1px;
+  filter: drop-shadow(0 3px 7px rgba(10, 30, 20, 0.2));
+}
+.route-label-text {
+  fill: var(--text);
+  font-size: 20px;
+  font-weight: 850;
+  letter-spacing: .03em;
+  paint-order: stroke;
+  stroke: var(--glass-strong);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.map-agv-label {
+  fill: var(--map-label);
+  font-size: 13px;
+  font-weight: 780;
+  paint-order: stroke;
+  stroke: var(--map-node-stroke);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 <style scoped>
 .route-navigation { display: grid; gap: 12px; }
 .route-order-buttons { display: grid; gap: 7px; max-height: 245px; overflow-y: auto; padding-right: 3px; }
