@@ -2,7 +2,6 @@
 import AgvView from './views/AgvView.vue'
 import AlertCenterView from './views/AlertCenterView.vue'
 import CommandCenterView from './views/CommandCenterView.vue'
-import WorkbenchView from './views/WorkbenchView.vue'
 import PortalView from './views/PortalView.vue'
 import DispatchView from './views/DispatchView.vue'
 import EquipmentView from './views/EquipmentView.vue'
@@ -26,6 +25,12 @@ const routes = [
   { path: '/plans', name: 'plans', component: ProductionPlanView, meta: { title: '生产计划' } },
   { path: '/agvs', name: 'agvs', component: AgvView, meta: { title: 'AGV 管理' } },
   { path: '/equipment', name: 'equipment', component: EquipmentView, meta: { title: '设备监测' } },
+  {
+    path: '/tool-archive',
+    name: 'tool-archive',
+    component: () => import('./views/ToolArchiveView.vue'),
+    meta: { title: '刃迹 · 刀具档案' },
+  },
   { path: '/vision', name: 'vision', component: VisionView, meta: { title: '质量检测' } },
   { path: '/forecast', name: 'forecast', component: ForecastView, meta: { title: '订单预测' } },
   { path: '/master-data', name: 'master-data', component: MasterDataView, meta: { title: '主数据管理' } },
@@ -46,7 +51,7 @@ router.afterEach((to) => {
   if (to.path === '/forecast' && to.query.step === 'schedule') title = '生产排程'
   if (to.path === '/work-orders' && to.query.view === 'create') title = '新建生产工单'
   if (to.path === '/work-orders' && to.query.work_order) title = '工单详情'
-  document.title = `${title} · AGV 制造运营系统`
+  document.title = `${title} · 刀剑如梦`
 })
 
 export default router

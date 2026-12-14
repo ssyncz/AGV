@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 
 import pandas as pd
+from django.core.cache import cache
 from django.db.models import Avg, Sum
 from rest_framework import mixins, status, viewsets
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -140,7 +142,16 @@ class ForecastPredictView(APIView):
             history, source, series_name = _history_from_request(request)
             horizon = int(request.data.get("horizon", 14))
             model = str(request.data.get("model") or "auto")
-            result = forecast_demand(history, horizon=horizon, model=model)
+            if series_name is None:
+                result = forecast_demand(history, horizon=horizon, model=model)
+            else:
+                # Include the dataset contents so replacing a CSV invalidates the result.
+                cache_input = json.dumps([series_name, history, horizon, model])
+                cache_key = "forecast:v2:" + sha256(cache_input.encode("utf-8")).hexdigest()
+                result = cache.get(cache_key)
+                if result is None:
+                    result = forecast_demand(history, horizon=horizon, model=model)
+                    cache.set(cache_key, result, timeout=3600)
         except (DemandForecastError, TypeError, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

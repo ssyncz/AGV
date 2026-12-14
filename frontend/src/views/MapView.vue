@@ -1,4 +1,5 @@
 ﻿<script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 
@@ -354,7 +355,7 @@ function clearPath() {
               </div>
             </div>
           </div>
-          <div v-else class="empty small-empty">暂无正在执行的任务路线</div>
+          <InkEmptyState v-else image="dispatch" title="暂无正在执行的任务路线" compact />
         </div>
       </div>
     </aside>

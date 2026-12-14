@@ -1,4 +1,5 @@
 <script setup>
+import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
@@ -83,6 +84,22 @@ const scheduleRun = computed(() => scheduleResult.value?.run || {})
 const scheduleEvaluation = computed(() => scheduleResult.value?.evaluation || {})
 
 const selectedMetrics = computed(() => result.value?.metrics || {})
+const arimaCandidate = computed(() => result.value?.candidate_metrics?.arima)
+const arimaDiagnostics = computed(() => arimaCandidate.value?.diagnostics)
+const testLabels = {
+  stationary: '通过平稳性检验',
+  nonstationary: '未通过平稳性检验',
+  constant: '常数序列',
+  not_rejected: '未检出显著自相关',
+  correlated: '检出显著自相关',
+  unavailable: '无法检验',
+}
+
+function pValue(value) {
+  if (value == null) return '—'
+  return value < 0.001 ? 'p < 0.001' : `p = ${value.toFixed(4)}`
+}
+
 const availableSeries = computed(() => overview.value.available_series || [
   { name: 'synthetic', label: '内置合成订单' },
 ])
@@ -582,7 +599,7 @@ onUnmounted(() => {
               <div class="optimization-metric"><span>MAPE</span><strong>{{ selectedMetrics.mape }}%</strong></div>
               <div class="optimization-metric"><span>预测期数</span><strong>{{ result.horizon }}</strong></div>
             </div>
-            <div v-else class="empty">暂无预测结果</div>
+            <InkEmptyState v-else image="forecast" title="暂无预测结果" />
 
             <template v-if="result">
               <svg class="forecast-chart" :viewBox="`0 0 ${chart.width} ${chart.height}`" role="img" aria-label="订单预测曲线">
@@ -605,10 +622,53 @@ onUnmounted(() => {
                 <span>{{ chart.endLabel }}</span>
               </div>
 
+              <section v-if="arimaDiagnostics" class="disclosure mt-16" aria-labelledby="arima-diagnostics-title">
+                <div class="panel-head">
+                  <h3 id="arima-diagnostics-title" class="panel-title">ARIMA 建模诊断</h3>
+                  <span class="tag">{{ arimaCandidate.param_label }}</span>
+                </div>
+                <div class="panel-body">
+                  <div class="grid arima-diagnostic-grid">
+                    <div class="optimization-metric">
+                      <span>ADF 平稳性检验</span>
+                      <div v-for="attempt in arimaDiagnostics.stationarity" :key="attempt.d">
+                        差分 {{ attempt.d }} 次 · {{ testLabels[attempt.status] }}<span v-if="attempt.p_value != null"> · {{ pValue(attempt.p_value) }}</span>
+                      </div>
+                    </div>
+                    <div class="optimization-metric">
+                      <span>平稳序列 · Ljung–Box</span>
+                      <div>{{ testLabels[arimaDiagnostics.series_test.status] }}</div>
+                      <small v-if="arimaDiagnostics.series_test.lag != null">
+                        滞后 {{ arimaDiagnostics.series_test.lag }} 期 · {{ pValue(arimaDiagnostics.series_test.p_value) }}
+                      </small>
+                    </div>
+                    <div class="optimization-metric">
+                      <span>拟合残差 · Ljung–Box</span>
+                      <template v-if="arimaDiagnostics.residual_test">
+                        <div>{{ testLabels[arimaDiagnostics.residual_test.status] }}</div>
+                        <small v-if="arimaDiagnostics.residual_test.lag != null">
+                          滞后 {{ arimaDiagnostics.residual_test.lag }} 期 · {{ pValue(arimaDiagnostics.residual_test.p_value) }}
+                        </small>
+                      </template>
+                      <div v-else>采用均值或差分漂移预测</div>
+                    </div>
+                  </div>
+                  <p v-if="arimaDiagnostics.candidates_tried" class="small muted">
+                    共尝试 {{ arimaDiagnostics.candidates_tried }} 个阶数组合，
+                    {{ arimaDiagnostics.candidates_passed }} 个通过残差检验，显著性水平 {{ arimaDiagnostics.alpha * 100 }}%。
+                  </p>
+                  <p v-if="arimaCandidate.selection_warning" class="notice warning">{{ arimaCandidate.selection_warning }}</p>
+                  <p v-else-if="arimaDiagnostics.status.startsWith('residuals_')" class="notice warning">
+                    本次 ARIMA 残差检验未通过或无法确认，预测结果仅供参考。
+                  </p>
+                </div>
+              </section>
+              <p v-else-if="arimaCandidate?.error" class="notice warning mt-16">ARIMA：{{ arimaCandidate.error }}</p>
+
               <div class="table-wrap mt-16">
                 <p v-if="result.tuning" class="muted small">
                   {{ result.tuning.folds }} 个评分窗口，每窗 {{ result.tuning.validation_horizon }} 期。
-                  各折只用评分窗口之前的数据调参。表中参数用于预测未来。
+                  各折只用评分窗口之前的数据建模。表中参数用于预测未来。
                 </p>
                 <table>
                   <thead><tr><th>模型</th><th>评分 MAE</th><th>评分 RMSE</th><th>评分 MAPE</th><th>预测参数</th><th>状态</th></tr></thead>
@@ -620,9 +680,9 @@ onUnmounted(() => {
                       <td>{{ item.mape != null ? `${item.mape}%` : '--' }}</td>
                       <td>{{ item.param_label || '—' }}</td>
                       <td>
-                        <span v-if="item.key === result.selected_model" class="badge badge-completed">
-                          {{ result.model_requested === 'auto' ? '数据集默认' : '已采用' }}
-                        </span>
+                        <span v-if="item.selection_warning" class="badge badge-failed" :title="item.selection_warning">未通过检验</span>
+                        <span v-else-if="item.diagnostics?.status.startsWith('residuals_')" class="badge badge-failed">参考预测</span>
+                        <span v-else-if="item.key === result.selected_model" class="badge badge-completed">已采用</span>
                         <span v-else-if="item.error" class="badge badge-failed" :title="item.error">不可用</span>
                         <span v-else class="tag">对比模型</span>
                       </td>
@@ -639,7 +699,7 @@ onUnmounted(() => {
         </section>
       </div>
 
-      <div v-if="pageStep === 'result' && !result" class="empty mt-16">暂无预测结果，请返回上一步重新预测。</div>
+      <InkEmptyState v-if="pageStep === 'result' && !result" class="mt-16" image="forecast" title="暂无预测结果"><button class="btn btn-sm" type="button" @click="goStep('forecast')">返回预测配置</button></InkEmptyState>
 
       <div
         v-if="subTab === 'predict' && pageStep === 'plan' && result"
@@ -742,7 +802,7 @@ onUnmounted(() => {
 
       </div>
 
-      <div v-if="pageStep === 'plan' && !result" class="empty mt-16">请先完成订单预测，再配置生产计划。</div>
+      <InkEmptyState v-if="pageStep === 'plan' && !result" class="mt-16" image="forecast" title="请先完成订单预测，再配置生产计划"><button class="btn btn-sm" type="button" @click="goStep('forecast')">前往订单预测</button></InkEmptyState>
 
       <div v-if="pageStep === 'schedule' && planResult" class="schedule-step-page mt-16">
         <section class="panel">
@@ -793,7 +853,7 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
-      <div v-else-if="pageStep === 'schedule'" class="empty mt-16">请先生成生产计划，再执行生产排程。</div>
+      <InkEmptyState v-else-if="pageStep === 'schedule'" class="mt-16" image="dispatch" title="请先生成生产计划，再执行生产排程" />
 
       <ScheduleGantt v-if="pageStep === 'schedule' && scheduleResult" :result="scheduleResult" />
 
@@ -817,7 +877,7 @@ onUnmounted(() => {
                 <td>{{ run.mape }}%</td>
                 <td class="small">{{ formatTime(run.created_at) }}</td>
               </tr>
-              <tr v-if="!runs.length"><td colspan="9"><div class="empty">暂无预测记录</div></td></tr>
+              <tr v-if="!runs.length"><td colspan="9"><InkEmptyState image="forecast" :title="loadingRuns ? '正在读取预测记录…' : '暂无预测记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -827,6 +887,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.arima-diagnostic-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.arima-diagnostic-grid .optimization-metric > div { font-size: 13px; }
 .forecast-grid {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto;
@@ -909,7 +971,7 @@ onUnmounted(() => {
 .deadline-option small { color: var(--muted); font-size: 10px; line-height: 1.5; }
 .route-mode-switch { display: inline-flex; width: fit-content; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--track-bg-deep); }
 .route-mode-switch button { padding: 7px 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 650; }
-.route-mode-switch button.active { color: var(--on-accent); background: var(--cyan); box-shadow: 0 3px 10px rgba(47,214,195,.28); font-weight: 700; }
+.route-mode-switch button.active { color: var(--ink-on-primary); background: var(--ink-primary); font-weight: 700; }
 .route-editor-field { gap: 10px; }
 .route-editor-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .route-editor-head > div:first-child { display: grid; gap: 3px; }
