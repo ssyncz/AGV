@@ -2,6 +2,7 @@
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
+import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps({ mapData: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['notify'])
@@ -23,6 +24,11 @@ const edges = computed(() => props.mapData.edges || [])
 const agvs = computed(() => props.mapData.agvs || [])
 const routes = computed(() => props.mapData.active_routes || [])
 const executingRoutes = computed(() => routes.value.filter((item) => ['assigned', 'in_progress'].includes(item.status)))
+const onlineAgvs = computed(() => agvs.value.filter((item) => !['offline', 'error'].includes(item.status)))
+const averageBattery = computed(() => {
+  if (!agvs.value.length) return 0
+  return Math.round(agvs.value.reduce((total, item) => total + Number(item.battery_percent || 0), 0) / agvs.value.length)
+})
 const selectedWorkOrderId = ref('')
 const routeGroups = computed(() => {
   const grouped = new Map()
@@ -379,7 +385,7 @@ onUnmounted(() => resetPlayback())
 
 <template>
   <div class="map-layout map-layout-wide">
-    <section class="panel">
+    <section class="panel map-stage-panel">
       <div class="panel-head">
         <div><div class="panel-title">仓库障碍地图与路径规划</div></div>
         <div class="toolbar-right">
@@ -424,7 +430,37 @@ onUnmounted(() => resetPlayback())
           </div>
           <p v-else class="playback-hint">从 AGV 出发开始，连续播放该工单全部任务的空驶、取货、载货和放货过程。</p>
         </div>
-        <div class="map-canvas warehouse-map">
+        <div class="map-workbench">
+          <aside class="map-data-rail map-data-rail-left" aria-label="现场摘要">
+            <div class="map-rail-heading">
+              <span>LIVE FLOOR</span>
+              <strong>现场摘要</strong>
+            </div>
+            <div class="map-rail-kpis">
+              <div><span>活动路线</span><strong>{{ executingRoutes.length }}</strong></div>
+              <div><span>在线车辆</span><strong>{{ onlineAgvs.length }}/{{ agvs.length }}</strong></div>
+              <div><span>平均电量</span><strong>{{ averageBattery }}%</strong></div>
+            </div>
+            <div class="map-rail-section">
+              <div class="map-rail-title">车辆状态</div>
+              <div class="map-agv-list">
+                <div v-for="agv in agvs" :key="agv.id" class="map-agv-row">
+                  <span class="map-agv-dot" :class="agv.status"></span>
+                  <div><strong>{{ agv.code }}</strong><small>{{ agv.current_node_detail?.code || '--' }}</small></div>
+                  <span>{{ agv.battery_percent }}%</span>
+                </div>
+              </div>
+            </div>
+            <div class="map-rail-section map-rail-legend">
+              <div class="map-rail-title">地图图例</div>
+              <span><i class="legend-line loaded"></i>载货路线</span>
+              <span><i class="legend-line deadhead"></i>空驶路线</span>
+              <span><i class="legend-dot pickup"></i>取货节点</span>
+              <span><i class="legend-dot dropoff"></i>放货节点</span>
+            </div>
+          </aside>
+
+          <div class="map-canvas warehouse-map">
           <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图">
             <defs>
               <g id="agv-vehicle-model">
@@ -515,11 +551,41 @@ onUnmounted(() => resetPlayback())
               <text :x="hoverTooltip.x + 10" :y="hoverTooltip.y + 19">{{ hoverTooltip.label }}</text>
             </g>
           </svg>
+          </div>
+
+          <aside class="map-data-rail map-data-rail-right" aria-label="当前路线详情">
+            <div class="map-rail-heading">
+              <span>ACTIVE ROUTE</span>
+              <strong>当前路线</strong>
+            </div>
+            <template v-if="selectedRouteDetail">
+              <div class="map-route-focus">
+                <span>{{ selectedRouteGroup?.work_order_no || '未关联工单' }}</span>
+                <strong class="mono">{{ selectedRouteDetail.task_no }}</strong>
+                <StatusBadge :status="selectedRouteDetail.status" :label="selectedRouteDetail.status === 'in_progress' ? '执行中' : '已分配'" />
+              </div>
+              <div class="map-rail-kpis route-kpis">
+                <div><span>执行车辆</span><strong>{{ selectedRouteDetail.agv_code || '--' }}</strong></div>
+                <div><span>总里程</span><strong>{{ selectedRouteDetail.total_distance || 0 }}m</strong></div>
+                <div><span>预计耗时</span><strong>{{ selectedRouteDetail.estimated_duration || 0 }}s</strong></div>
+              </div>
+              <div class="map-rail-section">
+                <div class="map-rail-title">路线节点</div>
+                <div class="map-route-code">{{ routeText(selectedRouteDetail) || '暂无路径' }}</div>
+              </div>
+              <div class="map-rail-section route-progress">
+                <div><span>空驶</span><strong>{{ routeParts(selectedRouteDetail).deadheadMeters }} m</strong></div>
+                <div><span>载货</span><strong>{{ routeParts(selectedRouteDetail).loadedMeters }} m</strong></div>
+              </div>
+            </template>
+            <InkEmptyState v-else image="dispatch" title="选择左侧路线查看详情" compact />
+            <RouterLink v-if="selectedRouteGroup?.work_order_id" class="btn btn-sm btn-block map-route-link" :to="{ path: '/work-orders', query: { work_order: selectedRouteGroup.work_order_id } }">查看完整工单</RouterLink>
+          </aside>
         </div>
       </div>
     </section>
 
-    <aside class="panel">
+    <aside class="panel map-side-panel">
       <div class="panel-head"><div><div class="panel-title">起点到终点路径规划</div></div></div>
       <div class="panel-body">
         <div class="path-planner">
@@ -687,9 +753,108 @@ onUnmounted(() => resetPlayback())
   stroke-width: 3px;
   stroke-linejoin: round;
 }
-<style scoped>
+.map-layout-wide {
+  height: calc(100dvh - 208px);
+  min-height: 480px;
+  align-items: stretch;
+}
+.map-stage-panel,
+.map-side-panel {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.map-stage-panel > .panel-head,
+.map-side-panel > .panel-head {
+  flex: 0 0 auto;
+}
+.map-stage-panel > .panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 12px;
+}
+.map-workbench {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(140px, 0.18fr) minmax(0, 1fr) minmax(140px, 0.18fr);
+  gap: 12px;
+}
+.map-stage-panel .map-canvas {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.map-stage-panel .map-canvas svg {
+  height: 100%;
+  min-height: 0;
+}
+.map-data-rail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--cyan) 6%, transparent), transparent 46%),
+    var(--fill-1);
+  scrollbar-width: thin;
+}
+.map-rail-heading { display: grid; gap: 3px; }
+.map-rail-heading > span { color: var(--cyan); font: 9px/1.2 var(--font-mono); letter-spacing: .14em; }
+.map-rail-heading > strong { color: var(--text); font: 700 16px var(--font-ink); }
+.map-rail-kpis { display: grid; gap: 8px; }
+.map-rail-kpis > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--fill-2); }
+.map-rail-kpis span { color: var(--metric-label-fg); font-size: 11px; font-weight: 700; }
+.map-rail-kpis strong { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.map-rail-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.map-rail-title { color: var(--metric-label-fg); font-size: 11px; font-weight: 750; }
+.map-agv-list { display: grid; gap: 7px; }
+.map-agv-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 9px; border: 1px solid var(--hairline); border-radius: 8px; background: color-mix(in srgb, var(--ink-surface) 70%, transparent); }
+.map-agv-row > div { min-width: 0; display: grid; gap: 2px; }
+.map-agv-row strong { color: var(--text); font-size: 11px; }
+.map-agv-row small { color: var(--muted); font-size: 9px; }
+.map-agv-row > span:last-child { color: var(--text-soft); font-size: 10px; font-variant-numeric: tabular-nums; }
+.map-agv-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.map-agv-dot.busy { background: var(--violet-fg); box-shadow: 0 0 0 3px var(--tint-purple); }
+.map-agv-dot.idle { background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
+.map-agv-dot.charging { background: var(--amber); box-shadow: 0 0 0 3px var(--tint-amber); }
+.map-agv-dot.error { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); }
+.map-agv-dot.offline { background: var(--muted); }
+.map-rail-legend span { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-size: 10.5px; }
+.legend-line { width: 24px; height: 3px; border-radius: 3px; }
+.legend-line.loaded { background: var(--cyan); }
+.legend-line.deadhead { background: repeating-linear-gradient(90deg, var(--muted) 0 5px, transparent 5px 9px); }
+.legend-dot { width: 9px; height: 9px; border-radius: 2px; }
+.legend-dot.pickup { background: #2f9e63; }
+.legend-dot.dropoff { background: #c98f1c; }
+.map-route-focus { display: grid; gap: 7px; align-items: start; }
+.map-route-focus > span { color: var(--muted); font-size: 10px; }
+.map-route-focus > strong { color: var(--text); font-size: 13px; word-break: break-all; }
+.map-route-focus .badge { justify-self: start; }
+.route-kpis { gap: 6px; }
+.map-route-code { max-height: 180px; overflow: auto; color: var(--code-fg); font: 10px/1.7 var(--font-mono); overflow-wrap: anywhere; }
+.route-progress { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.route-progress > div { display: grid; gap: 3px; padding: 8px; border-radius: 8px; background: var(--fill-2); }
+.route-progress span { color: var(--metric-label-fg); font-size: 9px; font-weight: 700; }
+.route-progress strong { color: var(--text); font-size: 12px; }
+.map-route-link { margin-top: auto; }
+.map-side-panel > .panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
 .route-navigation { display: grid; gap: 12px; }
-.route-order-buttons { display: grid; gap: 7px; max-height: 245px; overflow-y: auto; padding-right: 3px; }
+.route-order-buttons { display: grid; gap: 9px; max-height: none; overflow: visible; padding-right: 3px; }
 .route-order-button { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; align-items: center; width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--fill-1); color: inherit; text-align: left; transition: background 150ms ease, border-color 150ms ease; }
 .route-order-button:hover { background: var(--fill-2); }
 .route-order-button.active { border-color: var(--accent-line); background: var(--accent-tint-weak); box-shadow: inset 3px 0 0 var(--cyan); }
@@ -700,4 +865,35 @@ html[data-theme="light"] .route-order-button.active .route-order-index { color: 
 .route-order-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .route-order-main small { color: var(--muted); font-size: 12px; }
 .route-current { border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); }
+@media (max-width: 1180px) {
+  .map-layout-wide {
+    height: auto;
+    min-height: 0;
+  }
+  .map-stage-panel {
+    height: min(680px, calc(100dvh - 150px));
+    min-height: 500px;
+  }
+  .map-side-panel {
+    height: auto;
+  }
+  .map-side-panel > .panel-body {
+    overflow: visible;
+  }
+}
+@media (max-width: 1420px) {
+  .map-workbench {
+    grid-template-columns: minmax(128px, 0.16fr) minmax(0, 1fr) minmax(128px, 0.16fr);
+    gap: 9px;
+  }
+  .map-data-rail { padding: 11px; gap: 11px; }
+}
+@media (max-width: 1080px) {
+  .map-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map-data-rail {
+    display: none;
+  }
+}
 </style>
