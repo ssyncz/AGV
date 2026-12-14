@@ -17,7 +17,11 @@ const FEATURES = [
   { key: 'tool_wear', label: '刀具磨损', threshold: 0.78, color: 'var(--purple)' },
 ]
 const STATE_LABELS = { normal: '正常', worn: '磨损', fault: '故障' }
-const STATE_COLORS = { normal: 'var(--green)', worn: 'var(--amber)', fault: 'var(--red)' }
+const STATE_COLORS = {
+  normal: 'var(--ok-fg)',
+  worn: 'var(--warn-fg)',
+  fault: 'var(--danger-fg)',
+}
 
 const tools = ref([])
 const nextTaskMinutes = ref(90)
@@ -199,39 +203,78 @@ const anomalyHigh = computed(() => {
 
 const lineChart = computed(() => {
   const width = 760
-  const height = 250
-  const padding = 36
-  const values = series.value.map((row) => Number(row[selectedFeature.value]))
-  if (values.length < 2) {
-    return { points: '', width, height, min: 0, max: 1, ticks: [] }
+  const height = 300
+  const padding = { top: 24, right: 24, bottom: 58, left: 72 }
+  const plotLeft = padding.left
+  const plotRight = width - padding.right
+  const plotTop = padding.top
+  const plotBottom = height - padding.bottom
+  const rows = series.value
+  const values = rows.map((row) => Number(row[selectedFeature.value]))
+  const empty = {
+    points: '', width, height, padding, plotLeft, plotRight, plotTop, plotBottom,
+    min: 0, max: 1, ticks: [], xTicks: [], thresholdY: null,
   }
+  if (values.length < 2) return empty
 
   const minimum = Math.min(...values)
   const maximum = Math.max(...values)
   const span = maximum - minimum || 1
   const chartMin = minimum - span * 0.1
   const chartMax = maximum + span * 0.1
-  const pointList = values.map((value, index) => {
-    const x = padding + (index / (values.length - 1)) * (width - padding * 2)
-    const y =
-      height -
-      padding -
-      ((value - chartMin) / (chartMax - chartMin)) * (height - padding * 2)
-    return `${x.toFixed(2)},${y.toFixed(2)}`
-  })
+  const xAt = (index) => plotLeft + (index / (values.length - 1)) * (plotRight - plotLeft)
+  const yAt = (value) => plotBottom - ((value - chartMin) / (chartMax - chartMin)) * (plotBottom - plotTop)
+  const pointList = values.map((value, index) => `${xAt(index).toFixed(2)},${yAt(value).toFixed(2)}`)
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-    y: padding + ratio * (height - padding * 2),
+    y: plotTop + ratio * (plotBottom - plotTop),
     value: chartMax - ratio * (chartMax - chartMin),
   }))
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const index = Math.round(ratio * (values.length - 1))
+    return {
+      x: xAt(index),
+      label: formatSampleTime(rows[index]?.timestamp, index, values.length),
+      title: rows[index]?.timestamp || `第 ${index + 1} 个采样点`,
+    }
+  })
+  const threshold = Number(feature.value.threshold)
+  const thresholdY = Number.isFinite(threshold) && threshold >= chartMin && threshold <= chartMax
+    ? yAt(threshold)
+    : null
   return {
     points: pointList.join(' '),
     width,
     height,
+    padding,
+    plotLeft,
+    plotRight,
+    plotTop,
+    plotBottom,
     min: chartMin,
     max: chartMax,
     ticks,
+    xTicks,
+    thresholdY,
   }
 })
+
+function formatSampleTime(value, index, total) {
+  if (!value) return `#${index + 1}`
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return `#${index + 1}`
+  if (total <= 10) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  }
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+}
+
+function formatChartValue(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  return number.toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(number) >= 100 ? 0 : 2 })
+}
 
 function notify(message, type = 'success') {
   emit('notify', { message, type })
@@ -361,6 +404,21 @@ function loadToolsView() {
 function openTools() {
   loadToolsView()
   router.push({ path: '/equipment', query: { tab: 'tools' } })
+}
+
+async function viewRecord(record) {
+  try {
+    const detail = await api.equipmentRecord(record.id)
+    result.value = {
+      ...detail,
+      predicted_state_label: detail.state_display,
+      state_distribution: detail.state_counts || {},
+    }
+    subTab.value = 'diagnose'
+    await router.push({ path: '/equipment', query: { step: 'result' } })
+  } catch (err) {
+    notify(`诊断记录加载失败：${err.message}`, 'error')
+  }
 }
 
 // 深链接：/equipment?tab=tools 直达刀具与换刀
@@ -566,18 +624,45 @@ onUnmounted(() => {
                   <option v-for="item in FEATURES" :key="item.key" :value="item.key">{{ item.label }}</option>
                 </select>
               </div>
-              <svg class="equipment-chart" :viewBox="`0 0 ${lineChart.width} ${lineChart.height}`" role="img" aria-label="传感器趋势图">
-                <line
-                  v-for="tick in lineChart.ticks"
-                  :key="tick.y"
-                  x1="36"
-                  :x2="lineChart.width - 36"
-                  :y1="tick.y"
-                  :y2="tick.y"
-                  class="chart-grid"
-                />
-                <polyline :points="lineChart.points" fill="none" :stroke="feature.color" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
+              <div class="equipment-chart-legend">
+                <span><i class="equipment-legend-line" :style="{ background: feature.color }"></i>{{ feature.label }}实际采样</span>
+                <span v-if="feature.threshold != null"><i class="equipment-legend-threshold"></i>告警阈值 {{ feature.threshold }}</span>
+                <span class="muted">横轴：采样时间 · 纵轴：{{ feature.label }}</span>
+              </div>
+              <div class="equipment-chart-scroll">
+                <svg
+                  class="equipment-chart"
+                  :viewBox="`0 0 ${lineChart.width} ${lineChart.height}`"
+                  role="img"
+                  :aria-label="`${feature.label}传感器趋势图，横轴为采样时间，纵轴为${feature.label}`"
+                >
+                  <line :x1="lineChart.plotLeft" :x2="lineChart.plotLeft" :y1="lineChart.plotTop" :y2="lineChart.plotBottom" class="equipment-axis-line" />
+                  <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="lineChart.plotBottom" :y2="lineChart.plotBottom" class="equipment-axis-line" />
+                  <g v-for="tick in lineChart.ticks" :key="tick.y">
+                    <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="tick.y" :y2="tick.y" class="chart-grid" />
+                    <text :x="lineChart.plotLeft - 10" :y="tick.y + 4" text-anchor="end" class="equipment-chart-tick">{{ formatChartValue(tick.value) }}</text>
+                  </g>
+                  <text
+                    class="equipment-axis-title"
+                    x="18"
+                    :y="(lineChart.plotTop + lineChart.plotBottom) / 2"
+                    text-anchor="middle"
+                    :transform="`rotate(-90 18 ${(lineChart.plotTop + lineChart.plotBottom) / 2})`"
+                  >{{ feature.label }}</text>
+                  <g v-for="tick in lineChart.xTicks" :key="tick.x">
+                    <line :x1="tick.x" :x2="tick.x" :y1="lineChart.plotBottom" :y2="lineChart.plotBottom + 5" class="equipment-axis-line" />
+                    <text :x="tick.x" :y="lineChart.plotBottom + 20" text-anchor="middle" class="equipment-chart-tick">
+                      <title>{{ tick.title }}</title>{{ tick.label }}
+                    </text>
+                  </g>
+                  <text :x="(lineChart.plotLeft + lineChart.plotRight) / 2" :y="lineChart.height - 8" text-anchor="middle" class="equipment-axis-title">采样时间</text>
+                  <template v-if="lineChart.thresholdY != null">
+                    <line :x1="lineChart.plotLeft" :x2="lineChart.plotRight" :y1="lineChart.thresholdY" :y2="lineChart.thresholdY" class="equipment-threshold-line" />
+                    <text :x="lineChart.plotRight - 4" :y="lineChart.thresholdY - 5" text-anchor="end" class="equipment-threshold-label">阈值 {{ feature.threshold }}</text>
+                  </template>
+                  <polyline :points="lineChart.points" fill="none" :stroke="feature.color" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
 
               <div class="state-bars mt-12">
                 <div v-for="item in stateRows" :key="item.key" class="state-bar-row">
@@ -756,7 +841,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th></tr></thead>
+            <thead><tr><th>ID</th><th>工单</th><th>设备</th><th>来源</th><th>样本数</th><th>状态</th><th>置信度</th><th>告警</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="record in records" :key="record.id">
                 <td class="mono">{{ record.id }}</td>
@@ -768,8 +853,9 @@ onUnmounted(() => {
                 <td>{{ (record.confidence * 100).toFixed(1) }}%</td>
                 <td>{{ record.rule_alerts.length }}</td>
                 <td class="small">{{ formatTime(record.created_at) }}</td>
+                <td><button class="btn btn-sm" @click="viewRecord(record)">查看曲线</button></td>
               </tr>
-              <tr v-if="!records.length"><td colspan="9"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
+              <tr v-if="!records.length"><td colspan="10"><InkEmptyState image="inspection" :title="loadingRecords ? '正在读取诊断记录…' : '暂无诊断记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -783,9 +869,9 @@ onUnmounted(() => {
 .tool-card { padding: 14px 16px; display: grid; gap: 12px; }
 .tool-card-off { opacity: 0.62; }
 .tool-card-off .progress-bar { background: var(--faint); }
-.tool-summary { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-soft); }
+.tool-summary { display: flex; gap: 16px; flex-wrap: wrap; font-size: var(--type-caption); color: var(--text-soft); }
 .tool-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.tool-wear-labels { display: flex; align-items: baseline; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.tool-wear-labels { display: flex; align-items: baseline; justify-content: space-between; font-size: var(--type-caption); color: var(--muted); }
 .tool-wear-labels strong { font-size: 15px; color: var(--text); }
 .tool-wear-labels .danger, .tag.danger { color: var(--danger-fg); }
 .progress-track { position: relative; margin-top: 6px; }
@@ -793,20 +879,30 @@ onUnmounted(() => {
 .tool-threshold { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-soft); opacity: 0.65; border-radius: 2px; }
 .tool-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tool-metrics div { display: grid; gap: 2px; }
-.tool-metrics span { font-size: 10.5px; color: var(--muted); }
-.tool-metrics strong { font-size: 12.5px; }
-.tool-reasons { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-soft); font-size: 12px; }
+.tool-metrics span { font-size: var(--type-meta); color: var(--muted); }
+.tool-metrics strong { font-size: var(--type-label); }
+.tool-reasons { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-soft); font-size: var(--type-label); }
 .inline-field { white-space: nowrap; }
-.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: var(--type-caption); color: var(--muted); }
 .input-sm { width: 76px; padding: 5px 8px; }
 .equipment-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
 .diagnosis-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .diagnosis-config-stage .form-grid .field.full { grid-column: 1 / -1; }
 .diagnosis-result-stage > .panel { min-width: 0; }
-.equipment-chart { width: 100%; min-height: 250px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.equipment-chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; color: var(--text-soft); font-size: 11px; }
+.equipment-chart-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.equipment-legend-line { width: 22px; height: 3px; border-radius: 999px; }
+.equipment-legend-threshold { width: 22px; height: 0; border-top: 2px dashed var(--amber); }
+.equipment-chart-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 4px; border-radius: 10px; }
+.equipment-chart { width: 100%; min-width: 720px; min-height: 300px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.equipment-axis-line { stroke: var(--line-strong); stroke-width: 1; }
+.equipment-chart-tick { fill: var(--muted); font-family: var(--font-mono); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.equipment-axis-title { fill: var(--text-soft); font-family: var(--font-title); font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+.equipment-threshold-line { stroke: var(--amber); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: .8; }
+.equipment-threshold-label { fill: var(--warn-fg); font-size: 9.5px; font-weight: 700; }
 .state-bars { display: grid; gap: 9px; }
-.state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: 11px; }
+.state-bar-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; gap: 10px; align-items: center; color: var(--text-soft); font-size: var(--type-meta); }
 @media (max-width: 980px) {
   .equipment-grid { grid-template-columns: minmax(0, 1fr); }
   .diagnosis-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -818,7 +914,7 @@ onUnmounted(() => {
 /* ---- 磨损（worn）预警卡片 ---- */
 .worn-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--fill-1); display: grid; gap: 9px; }
 .worn-card.alarm { border-color: var(--tint-red-line); background: color-mix(in srgb, var(--red) 9%, transparent); }
-.worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--type-label); }
 .worn-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
 .worn-lamp.on { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); animation: worn-blink 1.2s infinite; }
 .worn-state { font-size: 11px; color: var(--green); }
@@ -833,13 +929,13 @@ onUnmounted(() => {
 /* ---- 无监督异常（PyOD ECOD）卡片 ---- */
 .anomaly-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--fill-1); display: grid; gap: 9px; }
 .anomaly-card.alarm { border-color: var(--tint-amber-line); background: color-mix(in srgb, var(--amber) 9%, transparent); }
-.anomaly-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.anomaly-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--type-label); }
 .anomaly-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
 .anomaly-lamp.on { background: var(--amber); box-shadow: 0 0 0 3px var(--tint-amber); }
-.anomaly-state { font-size: 11px; color: var(--green); }
+.anomaly-state { font-size: var(--type-meta); color: var(--green); }
 .anomaly-state.on { color: var(--amber); font-weight: 600; }
 .anomaly-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.anomaly-grid > div { display: grid; gap: 2px; font-size: 12px; }
+.anomaly-grid > div { display: grid; gap: 2px; font-size: var(--type-label); }
 .anomaly-grid strong { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 980px) { .anomaly-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .inline-field .select { width: 150px; }

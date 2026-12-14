@@ -50,6 +50,12 @@ const stepTitle = computed(() => ({
   routes: '路线配置',
   schedule: '生产排程',
 })[pageStep.value])
+const backStep = computed(() => pageStep.value === 'schedule' ? 'plan' : pageStep.value === 'plan' ? 'result' : 'forecast')
+const backLabel = computed(() => ({
+  result: '← 返回预测配置',
+  plan: '← 返回预测结果',
+  schedule: '← 返回生产计划',
+})[pageStep.value] || '← 返回订单预测')
 
 function isoLocalDate(offsetDays = 0) {
   const value = new Date()
@@ -127,13 +133,17 @@ const candidates = computed(() => {
 const chart = computed(() => {
   const history = (result.value?.history || []).slice(-120)
   const forecast = result.value?.forecast || []
-  if (!history.length || !forecast.length) {
-    return { historyPoints: '', forecastPoints: '', width: 900, height: 280, ticks: [], historyEndX: 0 }
-  }
-
   const width = 900
-  const height = 280
-  const padding = 42
+  const height = 340
+  const padding = { top: 34, right: 24, bottom: 58, left: 76 }
+  const empty = {
+    historyPoints: '', forecastPoints: '', width, height, padding,
+    plotLeft: padding.left, plotRight: width - padding.right,
+    plotTop: padding.top, plotBottom: height - padding.bottom,
+    ticks: [], xTicks: [], historyEndX: 0,
+  }
+  if (!history.length || !forecast.length) return empty
+
   const allValues = [...history, ...forecast].map((item) => Number(item.order_count))
   const minimum = Math.min(...allValues)
   const maximum = Math.max(...allValues)
@@ -141,9 +151,12 @@ const chart = computed(() => {
   const chartMin = minimum - span * 0.12
   const chartMax = maximum + span * 0.12
   const total = history.length + forecast.length
-  const xAt = (index) => padding + (index / (total - 1)) * (width - padding * 2)
-  const yAt = (value) =>
-    height - padding - ((value - chartMin) / (chartMax - chartMin)) * (height - padding * 2)
+  const plotLeft = padding.left
+  const plotRight = width - padding.right
+  const plotTop = padding.top
+  const plotBottom = height - padding.bottom
+  const xAt = (index) => plotLeft + (index / (total - 1)) * (plotRight - plotLeft)
+  const yAt = (value) => plotBottom - ((value - chartMin) / (chartMax - chartMin)) * (plotBottom - plotTop)
 
   const historyPoints = history
     .map((item, index) => `${xAt(index).toFixed(2)},${yAt(Number(item.order_count)).toFixed(2)}`)
@@ -155,21 +168,33 @@ const chart = computed(() => {
     ),
   ].join(' ')
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-    y: padding + ratio * (height - padding * 2),
+    y: plotTop + ratio * (plotBottom - plotTop),
     value: chartMax - ratio * (chartMax - chartMin),
   }))
+  const dates = [...history, ...forecast].map((item) => item.date)
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const index = Math.round(ratio * (total - 1))
+    return {
+      x: xAt(index),
+      label: dates[index] ? String(dates[index]).slice(5) : '',
+      title: dates[index] || '',
+    }
+  })
 
   return {
-    historyPoints,
-    forecastPoints,
-    width,
-    height,
-    ticks,
+    historyPoints, forecastPoints, width, height, padding,
+    plotLeft, plotRight, plotTop, plotBottom, ticks, xTicks,
     historyEndX: xAt(history.length - 1),
     startLabel: history[0]?.date,
     endLabel: forecast.at(-1)?.date,
   }
 })
+
+function formatChartValue(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  return number.toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(number) >= 100 ? 0 : 1 })
+}
 
 function notify(message, type = 'success') {
   emit('notify', { message, type })
@@ -421,6 +446,30 @@ function openRuns() {
   loadRuns()
 }
 
+async function viewRun(run) {
+  try {
+    const record = await api.forecastRun(run.id)
+    result.value = {
+      ...record,
+      record_id: record.id,
+      selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
+      model_requested: record.model_name,
+      metrics: {
+        mae: record.mae,
+        rmse: record.rmse,
+        mape: record.mape,
+      },
+      candidate_metrics: record.metrics || {},
+    }
+    planResult.value = null
+    scheduleResult.value = null
+    subTab.value = 'predict'
+    await router.push({ path: '/forecast', query: { step: 'result' } })
+  } catch (err) {
+    notify(`预测记录加载失败：${err.message}`, 'error')
+  }
+}
+
 onMounted(() => {
   loadOverview()
   loadNodes()
@@ -514,8 +563,8 @@ onUnmounted(() => {
         <button
           v-else
           class="btn btn-sm"
-          @click="goStep(pageStep === 'schedule' ? 'plan' : 'forecast')"
-        >← 返回上一步</button>
+          @click="goStep(backStep)"
+        >{{ backLabel }}</button>
       </div>
     </div>
 
@@ -603,24 +652,45 @@ onUnmounted(() => {
             <InkEmptyState v-else image="forecast" title="暂无预测结果" />
 
             <template v-if="result">
-              <svg class="forecast-chart" :viewBox="`0 0 ${chart.width} ${chart.height}`" role="img" aria-label="订单预测曲线">
-                <line
-                  v-for="tick in chart.ticks"
-                  :key="tick.y"
-                  x1="42"
-                  :x2="chart.width - 42"
-                  :y1="tick.y"
-                  :y2="tick.y"
-                  class="chart-grid"
-                />
-                <polyline :points="chart.historyPoints" fill="none" stroke="var(--cyan)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-                <polyline :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
-                <line :x1="chart.historyEndX" :x2="chart.historyEndX" y1="34" :y2="chart.height - 34" class="forecast-divider" />
-              </svg>
-              <div class="forecast-axis">
-                <span>{{ chart.startLabel }}</span>
-                <span>未来预测</span>
-                <span>{{ chart.endLabel }}</span>
+              <div class="forecast-legend" aria-label="曲线图例与坐标轴说明">
+                <span><i class="legend-line history"></i>历史实际订单量</span>
+                <span><i class="legend-line forecast"></i>未来预测订单量</span>
+                <span class="forecast-axis-note">横轴：日期</span>
+                <span class="forecast-axis-note">纵轴：订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</span>
+                <span class="forecast-legend-note">竖虚线右侧为预测区间</span>
+              </div>
+              <div class="forecast-chart-scroll">
+                <svg
+                  class="forecast-chart"
+                  :viewBox="`0 0 ${chart.width} ${chart.height}`"
+                  role="img"
+                  :aria-label="`订单预测曲线，横轴为日期，纵轴为订单量${resultUnit ? `，单位${resultUnit}` : ''}`"
+                >
+                  <line :x1="chart.plotLeft" :x2="chart.plotLeft" :y1="chart.plotTop" :y2="chart.plotBottom" class="chart-axis-line" />
+                  <line :x1="chart.plotLeft" :x2="chart.plotRight" :y1="chart.plotBottom" :y2="chart.plotBottom" class="chart-axis-line" />
+                  <g v-for="tick in chart.ticks" :key="tick.y">
+                    <line :x1="chart.plotLeft" :x2="chart.plotRight" :y1="tick.y" :y2="tick.y" class="chart-grid" />
+                    <text :x="chart.plotLeft - 10" :y="tick.y + 4" text-anchor="end" class="chart-tick-label">{{ formatChartValue(tick.value) }}</text>
+                  </g>
+                  <text
+                    class="chart-axis-title"
+                    x="20"
+                    :y="(chart.plotTop + chart.plotBottom) / 2"
+                    text-anchor="middle"
+                    :transform="`rotate(-90 20 ${(chart.plotTop + chart.plotBottom) / 2})`"
+                  >订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</text>
+                  <g v-for="tick in chart.xTicks" :key="tick.x">
+                    <line :x1="tick.x" :x2="tick.x" :y1="chart.plotBottom" :y2="chart.plotBottom + 5" class="chart-axis-line" />
+                    <text :x="tick.x" :y="chart.plotBottom + 20" text-anchor="middle" class="chart-tick-label">
+                      <title>{{ tick.title }}</title>{{ tick.label }}
+                    </text>
+                  </g>
+                  <text :x="(chart.plotLeft + chart.plotRight) / 2" :y="chart.height - 8" text-anchor="middle" class="chart-axis-title">日期</text>
+                  <polyline :points="chart.historyPoints" fill="none" stroke="var(--cyan)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+                  <polyline :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
+                  <line :x1="chart.historyEndX" :x2="chart.historyEndX" :y1="chart.plotTop" :y2="chart.plotBottom" class="forecast-divider" />
+                  <text :x="chart.historyEndX + 9" :y="chart.plotTop + 13" class="forecast-divider-label">预测起点</text>
+                </svg>
               </div>
 
               <section v-if="arimaDiagnostics" class="disclosure mt-16" aria-labelledby="arima-diagnostics-title">
@@ -865,7 +935,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测总量</th><th>MAPE</th><th>时间</th></tr></thead>
+            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测总量</th><th>MAPE</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="run in runs" :key="run.id">
                 <td class="mono">{{ run.id }}</td>
@@ -877,8 +947,9 @@ onUnmounted(() => {
                 <td>{{ Math.round(run.predicted_total) }}</td>
                 <td>{{ run.mape }}%</td>
                 <td class="small">{{ formatTime(run.created_at) }}</td>
+                <td><button class="btn btn-sm" @click="viewRun(run)">查看曲线</button></td>
               </tr>
-              <tr v-if="!runs.length"><td colspan="9"><InkEmptyState image="forecast" :title="loadingRuns ? '正在读取预测记录…' : '暂无预测记录'" /></td></tr>
+              <tr v-if="!runs.length"><td colspan="10"><InkEmptyState image="forecast" :title="loadingRuns ? '正在读取预测记录…' : '暂无预测记录'" /></td></tr>
             </tbody>
           </table>
         </div>
@@ -898,7 +969,22 @@ onUnmounted(() => {
   align-items: stretch;
 }
 .forecast-config-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.forecast-chart { width: 100%; min-height: 320px; margin-top: 4px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.forecast-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 12px 0 2px;
+  color: var(--text-soft);
+  font-size: 11px;
+}
+.forecast-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.forecast-axis-note { color: var(--text-soft); font-weight: 700; }
+.forecast-legend-note { margin-left: auto; color: var(--muted); }
+.legend-line { display: inline-block; width: 22px; height: 3px; border-radius: 999px; background: var(--cyan); }
+.legend-line.forecast { background: repeating-linear-gradient(90deg, var(--red) 0 7px, transparent 7px 11px); }
+.forecast-chart-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 4px; border-radius: 10px; }
+.forecast-chart { width: 100%; min-width: 760px; min-height: 340px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
 .forecast-next-row {
   display: flex;
   align-items: center;
@@ -913,8 +999,11 @@ onUnmounted(() => {
 }
 .forecast-next-row .btn { flex: 0 0 auto; }
 .chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.chart-axis-line { stroke: var(--line-strong); stroke-width: 1; }
+.chart-tick-label { fill: var(--muted); font-family: var(--font-mono); font-size: 10px; font-variant-numeric: tabular-nums; }
+.chart-axis-title { fill: var(--text-soft); font-family: var(--font-title); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .forecast-divider { stroke: var(--chart-divider); stroke-width: 1; stroke-dasharray: 4 5; }
-.forecast-axis { display: flex; justify-content: space-between; padding: 6px 42px 0; color: var(--muted); font-size: 10px; }
+.forecast-divider-label { fill: var(--muted); font-size: 10px; }
 .production-chain-grid {
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   align-items: stretch;

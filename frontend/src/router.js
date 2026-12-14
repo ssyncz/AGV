@@ -44,6 +44,7 @@ const router = createRouter({
 
 router.afterEach((to) => {
   let title = to.meta.title || '运营平台'
+  if (to.path === '/vision' && to.query.step === 'result') title = '检测结果'
   if (to.path === '/equipment' && to.query.step === 'result') title = '诊断结果'
   if (to.path === '/forecast' && to.query.step === 'routes') title = '路线配置'
   if (to.path === '/forecast' && to.query.step === 'result') title = '预测结果'

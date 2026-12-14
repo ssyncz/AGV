@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api'
 import StatCard from '../components/StatCard.vue'
@@ -11,6 +11,7 @@ const data = ref({ kpis: {}, alerts: [], work_orders: [], events: [], recent_dis
 const loading = ref(true)
 const loadError = ref(false)
 const busyAlert = ref(null)
+const activeFeed = ref('alerts')
 let timer = null
 
 const kpis = computed(() => data.value.kpis || {})
@@ -48,8 +49,18 @@ async function handleAlert(alert, action) {
 
 onMounted(() => {
   load()
+})
+
+onActivated(() => {
+  clearInterval(timer)
   timer = setInterval(() => load(true), 15000)
 })
+
+onDeactivated(() => {
+  clearInterval(timer)
+  timer = null
+})
+
 onUnmounted(() => clearInterval(timer))
 </script>
 
@@ -122,14 +133,22 @@ onUnmounted(() => clearInterval(timer))
       </div>
     </section>
 
-    <!-- ④ 异常与事件：左右分栏，高度跟随内容，空白不再撑满 -->
-    <div class="grid command-grid">
-      <section class="panel accent accent-rose">
-        <div class="panel-head">
-          <div><div class="panel-title">异常处理队列</div></div>
-          <RouterLink class="link-btn" to="/alerts">查看全部</RouterLink>
+    <!-- ④ 异常与事件：单区切换，避免左右并列产生空白 -->
+    <section class="panel command-feed">
+      <div class="command-feed-head">
+        <div class="feed-tabs">
+          <button type="button" :class="{ active: activeFeed === 'alerts' }" @click="activeFeed = 'alerts'">
+            异常处理 <span>{{ data.alerts.length }}</span>
+          </button>
+          <button type="button" :class="{ active: activeFeed === 'events' }" @click="activeFeed = 'events'">
+            业务动态 <span>{{ data.events.length }}</span>
+          </button>
         </div>
-        <div class="panel-body">
+        <RouterLink v-if="activeFeed === 'alerts'" class="link-btn" to="/alerts">查看全部告警</RouterLink>
+      </div>
+      <div class="command-feed-body">
+        <div class="feed-content">
+          <template v-if="activeFeed === 'alerts'">
           <div v-if="data.alerts.length" class="alert-list">
             <article v-for="alert in data.alerts" :key="alert.id" class="alert-card" :class="`severity-${alert.severity}`">
               <div class="alert-card-main">
@@ -154,12 +173,9 @@ onUnmounted(() => clearInterval(timer))
           <InkEmptyState v-else image="alerts" :title="loading ? '正在读取告警…' : loadError ? '告警加载失败' : '暂无待处理告警'" compact>
             <RouterLink class="btn btn-sm" to="/alerts">查看历史告警</RouterLink>
           </InkEmptyState>
-        </div>
-      </section>
+          </template>
 
-      <section class="panel accent accent-indigo">
-        <div class="panel-head"><div><div class="panel-title">最近业务事件</div></div></div>
-        <div class="panel-body">
+          <template v-else>
           <div v-if="data.events.length" class="event-timeline">
             <div v-for="event in data.events" :key="event.id" class="event-row">
               <span class="event-dot"></span>
@@ -172,9 +188,10 @@ onUnmounted(() => clearInterval(timer))
           <InkEmptyState v-else image="orders" :title="loading ? '正在读取业务事件…' : loadError ? '业务事件加载失败' : '还没有操作记录'" compact>
             <RouterLink class="btn btn-sm btn-primary" to="/work-orders">去下达工单</RouterLink>
           </InkEmptyState>
+          </template>
         </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -201,6 +218,7 @@ onUnmounted(() => clearInterval(timer))
 }
 .status-item:hover { background: color-mix(in srgb, var(--tile-fg) 12%, var(--tile-bg)); }
 .status-item .status-label { color: inherit; font-size: 11px; font-weight: 650; }
+    .status-item:last-child { border-right: 0; }
 .status-item strong {
   color: inherit;
   font-size: 19px;
@@ -210,10 +228,45 @@ onUnmounted(() => clearInterval(timer))
 }
 .status-item em { color: inherit; font-size: 12px; font-style: normal; font-weight: 500; }
 
-/* ---------- 两栏区域：高度跟随内容，空状态不再撑成大白块 ---------- */
-.command-grid { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); align-items: start; }
-.command-grid > .panel { display: flex; flex-direction: column; min-height: 0; }
-.command-grid > .panel > .panel-body { max-height: 360px; overflow-y: auto; }
+/* ---------- 统一运营动态区 ---------- */
+.command-feed { overflow: hidden; }
+.command-feed-body {
+  max-height: 360px;
+  min-height: 0;
+}
+.command-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.feed-tabs { display: flex; align-items: center; gap: 5px; }
+.feed-tabs button {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.feed-tabs button span {
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  font-size: 10px;
+}
+.feed-tabs button:hover { color: var(--text); background: var(--row-hover); }
+.feed-tabs button.active {
+  color: var(--nav-active-fg);
+  border-color: var(--nav-active-line);
+  background: var(--nav-active-bg);
+}
+.feed-content { min-height: 0; max-height: 300px; overflow-y: auto; padding: 14px 16px; }
 
 /* ---------- 告警卡片 ---------- */
 .alert-list { display: grid; gap: 10px; }
@@ -221,8 +274,8 @@ onUnmounted(() => clearInterval(timer))
 .alert-card.severity-critical { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
 .alert-card-main { min-width: 0; }
 .alert-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.alert-source { color: var(--cyan); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: 12px; line-height: 1.5; }
+.alert-source { color: var(--cyan); font-size: var(--type-meta); font-weight: 700; letter-spacing: .08em; }
+.alert-card p { margin: 6px 0 5px; color: var(--text-soft); font-size: var(--type-label); line-height: var(--type-body-line); }
 .alert-actions { display: flex; align-items: flex-start; gap: 6px; }
 
 /* ---------- 事件时间线 ---------- */
@@ -251,7 +304,7 @@ onUnmounted(() => clearInterval(timer))
   color: var(--muted);
   font-size: 18px;
 }
-.empty-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.empty-title { color: var(--text); font-size: var(--type-label); font-weight: 700; }
 .empty .btn { margin-top: 6px; }
 
 /* ---------- 表格与标签 ---------- */
@@ -262,7 +315,8 @@ onUnmounted(() => clearInterval(timer))
   .status-strip { grid-template-columns: repeat(3, 1fr); }
 }
 @media (max-width: 900px) {
-  .command-grid { grid-template-columns: 1fr; }
+  .command-feed-body { max-height: none; }
+  .feed-content { overflow: visible; }
   .status-strip { grid-template-columns: repeat(2, 1fr); }
 }
 </style>
