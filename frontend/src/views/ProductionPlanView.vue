@@ -1,4 +1,5 @@
 <script setup>
+import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -74,7 +75,7 @@ onMounted(load)
               <td>{{ Math.round(plan.forecast_order_total) }}</td>
               <td>{{ plan.completed_task_count || 0 }}/{{ plan.task_count }}<div class="cell-sub">{{ plan.pending_task_count || 0 }} 个待排程 · {{ plan.planned_task_count || 0 }} 个活动任务</div></td>
               <td><RouterLink v-if="plan.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: plan.work_order } }">{{ plan.work_order_no }}</RouterLink><span v-else class="muted">--</span></td>
-              <td><span class="tag">{{ plan.status_display }}</span></td>
+              <td><StatusBadge :status="plan.status" :label="plan.status_display" /></td>
               <td class="small">{{ formatTime(plan.created_at) }}</td>
               <td><div class="table-actions"><button v-if="plan.pending_task_count > 0 && !['completed', 'cancelled'].includes(plan.status)" class="btn btn-sm btn-primary" :disabled="busy === `${plan.id}-schedule`" @click="schedule(plan)">{{ plan.status === 'planned' ? '联合排程' : '继续排程待处理任务' }}</button><button v-if="!['completed', 'cancelled'].includes(plan.status)" class="btn btn-sm btn-danger" :disabled="busy === `${plan.id}-cancel`" @click="cancel(plan)">取消</button></div></td>
             </tr>

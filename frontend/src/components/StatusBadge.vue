@@ -11,6 +11,11 @@ const names = {
   draft: '草稿', released: '已下达', quality_check: '待质检', blocked: '已阻塞',
   normal: '正常', warning: '预警', fault: '故障', maintenance: '维护中',
   open: '待处理', acknowledged: '已确认', resolved: '已解决',
+  pass: '合格', fail: '不合格', waived: '让步放行', ready: '可开始',
+  done: '已完成', worn: '磨损', critical: '严重', info: '提示',
+  planned: '已生成', scheduled: '已排程', in_use: '在机',
+  pending_change: '待换', changed: '已换下', retired: '已报废',
+  not_assessed: '未关联质检',
 }
 </script>
 

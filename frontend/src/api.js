@@ -136,6 +136,15 @@ export const api = {
     request(`/operations/operation-steps/${id}/${action}/`, {
       method: 'POST', body: JSON.stringify(payload),
     }),
+  firstArticle: (id) => request(`/operations/operation-steps/${id}/first-article/`),
+  firstArticlePreview: (id, version) =>
+    `${API_BASE}/operations/operation-steps/${id}/first-article/preview/?v=${version}`,
+  uploadFirstArticle: (id, payload) =>
+    request(`/operations/operation-steps/${id}/first-article/`, { method: 'POST', body: payload }),
+  firstArticleAction: (id, action, payload) =>
+    request(`/operations/operation-steps/${id}/first-article/${action}/`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
   workCalendars: (query = '') =>
     request(`/operations/work-calendars/${query}`).then(unwrap),
   createWorkCalendar: (payload) =>

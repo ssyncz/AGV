@@ -34,16 +34,16 @@ async function changeStatus(agv, event) {
     </div>
     <div class="panel-body">
       <div class="grid stats-grid fleet-stats">
-        <div class="mini-stat panel"><span>空闲车辆</span><strong>{{ agvs.filter(v => v.status === 'idle').length }}</strong></div>
-        <div class="mini-stat panel"><span>执行任务</span><strong>{{ agvs.filter(v => v.status === 'busy').length }}</strong></div>
-        <div class="mini-stat panel"><span>充电车辆</span><strong>{{ agvs.filter(v => v.status === 'charging').length }}</strong></div>
-        <div class="mini-stat panel"><span>异常/离线</span><strong>{{ agvs.filter(v => ['error', 'offline'].includes(v.status)).length }}</strong></div>
+        <div class="mini-stat panel status-tile badge-idle"><span>空闲车辆</span><strong>{{ agvs.filter(v => v.status === 'idle').length }}</strong></div>
+        <div class="mini-stat panel status-tile badge-busy"><span>执行任务</span><strong>{{ agvs.filter(v => v.status === 'busy').length }}</strong></div>
+        <div class="mini-stat panel status-tile badge-charging"><span>充电车辆</span><strong>{{ agvs.filter(v => v.status === 'charging').length }}</strong></div>
+        <div class="mini-stat panel status-tile badge-fault"><span>异常/离线</span><strong>{{ agvs.filter(v => ['error', 'offline'].includes(v.status)).length }}</strong></div>
       </div>
       <div class="table-wrap mt-16">
         <table>
           <thead><tr><th>AGV</th><th>型号</th><th>当前位置</th><th>状态</th><th>电量</th><th>额定载重</th><th>运行速度</th><th>任务数</th><th>状态控制</th></tr></thead>
           <tbody>
-            <tr v-for="agv in filtered" :key="agv.id">
+            <tr v-for="agv in filtered" :key="agv.id" class="status-row" :class="`badge-${agv.status}`">
               <td><div class="cell-main mono">{{ agv.code }}</div><div class="cell-sub">{{ agv.name }}</div></td>
               <td>{{ agv.model_name || '--' }}</td>
               <td>{{ agv.current_node_detail?.code }} · {{ agv.current_node_detail?.name }}</td>
