@@ -205,14 +205,14 @@ function points(path) {
 function positionAlongRoute(route, progress) {
   const path = (route?.route?.nodes || []).map((id) => point(id)).filter((item) => item.x || item.y)
   if (!path.length) return null
-  if (path.length === 1) return { ...path[0], segmentIndex: 0 }
+  if (path.length === 1) return { ...path[0], segmentIndex: 0, heading: 0 }
   const ratio = Math.max(0, Math.min(1, Number(progress) || 0))
   const segments = path.slice(1).map((end, index) => {
     const start = path[index]
     return { start, end, length: Math.hypot(end.x - start.x, end.y - start.y) }
   })
   const totalLength = segments.reduce((total, segment) => total + segment.length, 0)
-  if (!totalLength) return { ...path[0], segmentIndex: 0 }
+  if (!totalLength) return { ...path[0], segmentIndex: 0, heading: 0 }
   let remaining = ratio * totalLength
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]
@@ -222,11 +222,12 @@ function positionAlongRoute(route, progress) {
         x: segment.start.x + (segment.end.x - segment.start.x) * localRatio,
         y: segment.start.y + (segment.end.y - segment.start.y) * localRatio,
         segmentIndex: index,
+        heading: Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x) * 180 / Math.PI + 90,
       }
     }
     remaining -= segment.length
   }
-  return { ...path[path.length - 1], segmentIndex: segments.length - 1 }
+  return { ...path[path.length - 1], segmentIndex: segments.length - 1, heading: 0 }
 }
 
 function playbackStage(route, progress) {
@@ -425,6 +426,17 @@ onUnmounted(() => resetPlayback())
         </div>
         <div class="map-canvas warehouse-map">
           <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图">
+            <defs>
+              <g id="agv-vehicle-model">
+                <rect class="agv-vehicle-body" x="-14" y="-17" width="28" height="34" rx="7" />
+                <rect class="agv-vehicle-deck" x="-9" y="-12" width="18" height="23" rx="4" />
+                <rect class="agv-vehicle-wheel" x="-17" y="-10" width="4" height="12" rx="2" />
+                <rect class="agv-vehicle-wheel" x="13" y="-10" width="4" height="12" rx="2" />
+                <circle class="agv-vehicle-sensor" cx="0" cy="-8" r="3.2" />
+                <path class="agv-vehicle-arrow" d="M0 -15 L4.5 -8 H-4.5 Z" />
+                <circle class="agv-vehicle-light" cx="9" cy="12" r="2.2" />
+              </g>
+            </defs>
             <line v-for="x in gridXs" :key="`v-${x}`" class="map-grid-line" :x1="coordinatePoint(x, extent.minY).x" :y1="coordinatePoint(x, extent.minY).y" :x2="coordinatePoint(x, extent.maxY).x" :y2="coordinatePoint(x, extent.maxY).y" />
             <line v-for="y in gridYs" :key="`h-${y}`" class="map-grid-line" :x1="coordinatePoint(extent.minX, y).x" :y1="coordinatePoint(extent.minX, y).y" :x2="coordinatePoint(extent.maxX, y).x" :y2="coordinatePoint(extent.maxX, y).y" />
             <line v-for="edge in edges" :key="edge.id" class="map-edge" :x1="point(edge.start_node).x" :y1="point(edge.start_node).y" :x2="point(edge.end_node).x" :y2="point(edge.end_node).y" />
@@ -470,9 +482,10 @@ onUnmounted(() => resetPlayback())
               </g>
             </g>
             <g v-if="playbackMarker" class="playback-marker" :style="{ color: playbackMarker.color }">
-              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="13" class="playback-marker-ring" />
-              <circle :cx="playbackMarker.x" :cy="playbackMarker.y" r="7" class="playback-marker-core" />
-              <text :x="playbackMarker.x" :y="playbackMarker.y - 22" text-anchor="middle" class="playback-marker-label">
+              <g :transform="`translate(${playbackMarker.x} ${playbackMarker.y}) rotate(${playbackMarker.heading || 0})`">
+                <use href="#agv-vehicle-model" />
+              </g>
+              <text :x="playbackMarker.x" :y="playbackMarker.y - 27" text-anchor="middle" class="playback-marker-label">
                 {{ playbackCurrentRoute?.agv_code || 'AGV' }}
               </text>
             </g>
@@ -486,10 +499,14 @@ onUnmounted(() => resetPlayback())
               <circle :cx="point(pathResult.route.nodes[0]).x" :cy="point(pathResult.route.nodes[0]).y" r="15" fill="none" stroke="var(--green)" stroke-width="4" />
               <circle :cx="point(pathResult.route.nodes[pathResult.route.nodes.length - 1]).x" :cy="point(pathResult.route.nodes[pathResult.route.nodes.length - 1]).y" r="15" fill="none" stroke="var(--red)" stroke-width="4" />
             </g>
-            <g v-for="(agv, index) in agvs" :key="agv.id" class="map-agv">
-              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="12" fill="var(--cyan)" opacity="0.2" />
-              <circle :cx="point(agv.current_node).x + (index % 2) * 10 - 5" :cy="point(agv.current_node).y - 10 - Math.floor(index / 2) * 10" r="6" fill="var(--cyan)" :style="{ stroke: 'var(--map-node-stroke)' }" stroke-width="2" />
-              <text class="map-agv-label" :x="point(agv.current_node).x + (index % 2) * 10 - 5" :y="point(agv.current_node).y - 28 - Math.floor(index / 2) * 10" text-anchor="middle">{{ agv.code }}</text>
+            <g
+              v-for="(agv, index) in agvs"
+              :key="agv.id"
+              class="map-agv"
+              :transform="`translate(${point(agv.current_node).x + (index % 2) * 14 - 7} ${point(agv.current_node).y - 8 - Math.floor(index / 2) * 16})`"
+            >
+              <use href="#agv-vehicle-model" />
+              <text class="map-agv-label" x="0" y="-24" text-anchor="middle">{{ agv.code }}</text>
             </g>
             <g v-if="hoverTooltip" class="map-node-tooltip" pointer-events="none">
               <rect :x="hoverTooltip.x" :y="hoverTooltip.y" :width="hoverTooltip.width" height="30" rx="6" />
@@ -606,9 +623,22 @@ onUnmounted(() => resetPlayback())
 .route-upcoming { opacity: .12; }
 .route-playing { opacity: 1; }
 .route-playing .map-route { stroke-width: 6px; filter: drop-shadow(0 0 5px currentColor); }
-.playback-marker { pointer-events: none; }
-.playback-marker-ring { fill: currentColor; opacity: .32; }
-.playback-marker-core { fill: currentColor; stroke: var(--map-node-stroke); stroke-width: 2px; filter: drop-shadow(0 0 7px currentColor); }
+.map-agv { color: var(--cyan); }
+.playback-marker { pointer-events: none; filter: drop-shadow(0 3px 5px rgba(10, 30, 20, .28)); }
+.agv-vehicle-body {
+  fill: currentColor;
+  stroke: var(--map-node-stroke);
+  stroke-width: 1.5px;
+}
+.agv-vehicle-deck {
+  fill: color-mix(in srgb, currentColor 55%, var(--glass-strong));
+  stroke: color-mix(in srgb, var(--map-node-stroke) 70%, transparent);
+  stroke-width: 1px;
+}
+.agv-vehicle-wheel { fill: var(--text-soft); opacity: .8; }
+.agv-vehicle-sensor { fill: var(--lime); stroke: var(--map-node-stroke); stroke-width: 1px; }
+.agv-vehicle-arrow { fill: var(--on-accent); opacity: .9; }
+.agv-vehicle-light { fill: var(--ok-fg); stroke: var(--map-node-stroke); stroke-width: .8px; }
 .playback-marker-label {
   fill: var(--text);
   font-size: 12px;
