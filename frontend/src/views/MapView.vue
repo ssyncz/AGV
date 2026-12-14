@@ -329,20 +329,52 @@ function routeColor(index) {
   return colors[index % colors.length]
 }
 
-function routeLabelPosition(nodeId, preferred = 'right') {
+function sameRouteNode(route, left, right) {
+  return left != null && right != null && String(left) === String(right)
+}
+
+function routeLabelText(route, role) {
+  if (role === 'start') return '出发'
+  if (role === 'dropoff') return '放货'
+  const start = route?.route?.start_node ?? route?.route?.nodes?.[0]
+  return sameRouteNode(route, start, route?.pickup_node) ? '出发 / 取货' : '取货'
+}
+
+function routeLabelPosition(route, nodeId, role) {
   const anchor = point(nodeId)
-  const boxWidth = 76
+  const nodes = route?.route?.nodes || []
+  const nodeIndex = nodes.indexOf(nodeId)
+  const neighborIndex = role === 'dropoff'
+    ? (nodeIndex > 0 ? nodeIndex - 1 : nodeIndex + 1)
+    : (nodeIndex < nodes.length - 1 ? nodeIndex + 1 : nodeIndex - 1)
+  const neighbor = nodes[neighborIndex] != null ? point(nodes[neighborIndex]) : anchor
+  const horizontalRoute = Math.abs(neighbor.x - anchor.x) >= Math.abs(neighbor.y - anchor.y)
+  const combined = role === 'pickup' && routeLabelText(route, role) === '出发 / 取货'
+  const boxWidth = combined ? 124 : 76
   const boxHeight = 30
-  const gap = 18
-  let side = preferred
-  if (side === 'right' && anchor.x + gap + boxWidth > width - 4) side = 'left'
-  if (side === 'left' && anchor.x - gap - boxWidth < 4) side = 'right'
-  const x = side === 'right' ? anchor.x + gap : anchor.x - gap - boxWidth
-  const y = anchor.y - boxHeight / 2
+  const offset = 42
+  let x
+  let y
+  if (horizontalRoute) {
+    x = anchor.x - boxWidth / 2
+    y = anchor.y < 120 ? anchor.y + offset : anchor.y - offset - boxHeight
+  } else {
+    const placeRight = anchor.x < width - boxWidth - offset - 8
+    x = placeRight ? anchor.x + offset : anchor.x - offset - boxWidth
+    y = anchor.y - boxHeight / 2
+  }
+  x = Math.max(4, Math.min(width - boxWidth - 4, x))
+  y = Math.max(4, Math.min(height - boxHeight - 4, y))
   return {
     box: { x, y, width: boxWidth, height: boxHeight, rx: 7 },
     textX: x + boxWidth / 2,
-    textY: anchor.y + 6,
+    textY: y + 20,
+    line: {
+      x1: anchor.x,
+      y1: anchor.y,
+      x2: Math.max(x, Math.min(anchor.x, x + boxWidth)),
+      y2: Math.max(y, Math.min(anchor.y, y + boxHeight)),
+    },
   }
 }
 
@@ -478,26 +510,31 @@ onUnmounted(() => resetPlayback())
               <g v-if="routeParts(route).startNode && routeMarkVisible(index)" class="route-mark">
                 <circle :cx="point(routeParts(route).startNode).x" :cy="point(routeParts(route).startNode).y" r="7"
                         fill="none" :stroke="routeColor(index)" stroke-width="2.5" />
-                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).startNode, 'right').box" />
-                <text :x="routeLabelPosition(routeParts(route).startNode, 'right').textX"
-                      :y="routeLabelPosition(routeParts(route).startNode, 'right').textY"
-                      text-anchor="middle" class="route-label-text">出发</text>
+                <template v-if="!sameRouteNode(route, routeParts(route).startNode, routeParts(route).pickupNode)">
+                  <line class="route-label-line" v-bind="routeLabelPosition(route, routeParts(route).startNode, 'start').line" />
+                  <rect class="route-label-bg" v-bind="routeLabelPosition(route, routeParts(route).startNode, 'start').box" />
+                  <text :x="routeLabelPosition(route, routeParts(route).startNode, 'start').textX"
+                        :y="routeLabelPosition(route, routeParts(route).startNode, 'start').textY"
+                        text-anchor="middle" class="route-label-text">{{ routeLabelText(route, 'start') }}</text>
+                </template>
               </g>
               <g v-if="routeParts(route).pickupNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).pickupNode).x - 6" :y="point(routeParts(route).pickupNode).y - 6"
                       width="12" height="12" rx="3" fill="#55e08c" stroke="#04150c" stroke-width="2" />
-                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).pickupNode, 'left').box" />
-                <text :x="routeLabelPosition(routeParts(route).pickupNode, 'left').textX"
-                      :y="routeLabelPosition(routeParts(route).pickupNode, 'left').textY"
-                      text-anchor="middle" class="route-label-text">取货</text>
+                <line class="route-label-line" v-bind="routeLabelPosition(route, routeParts(route).pickupNode, 'pickup').line" />
+                <rect class="route-label-bg" v-bind="routeLabelPosition(route, routeParts(route).pickupNode, 'pickup').box" />
+                <text :x="routeLabelPosition(route, routeParts(route).pickupNode, 'pickup').textX"
+                      :y="routeLabelPosition(route, routeParts(route).pickupNode, 'pickup').textY"
+                      text-anchor="middle" class="route-label-text">{{ routeLabelText(route, 'pickup') }}</text>
               </g>
               <g v-if="routeParts(route).dropoffNode && routeMarkVisible(index)" class="route-mark">
                 <rect :x="point(routeParts(route).dropoffNode).x - 6" :y="point(routeParts(route).dropoffNode).y - 6"
                       width="12" height="12" rx="3" fill="#f3c04b" stroke="#04150c" stroke-width="2" />
-                <rect class="route-label-bg" v-bind="routeLabelPosition(routeParts(route).dropoffNode, 'right').box" />
-                <text :x="routeLabelPosition(routeParts(route).dropoffNode, 'right').textX"
-                      :y="routeLabelPosition(routeParts(route).dropoffNode, 'right').textY"
-                      text-anchor="middle" class="route-label-text">放货</text>
+                <line class="route-label-line" v-bind="routeLabelPosition(route, routeParts(route).dropoffNode, 'dropoff').line" />
+                <rect class="route-label-bg" v-bind="routeLabelPosition(route, routeParts(route).dropoffNode, 'dropoff').box" />
+                <text :x="routeLabelPosition(route, routeParts(route).dropoffNode, 'dropoff').textX"
+                      :y="routeLabelPosition(route, routeParts(route).dropoffNode, 'dropoff').textY"
+                      text-anchor="middle" class="route-label-text">{{ routeLabelText(route, 'dropoff') }}</text>
               </g>
             </g>
             <g v-if="playbackMarker" class="playback-marker" :style="{ color: playbackMarker.color }">
@@ -678,6 +715,12 @@ onUnmounted(() => resetPlayback())
   stroke-dasharray: 7 6;
   stroke-linecap: round;
   opacity: 0.55;
+}
+.route-label-line {
+  stroke: var(--line-strong);
+  stroke-width: 1.2px;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
 }
 .route-label-bg {
   fill: var(--glass-strong);
