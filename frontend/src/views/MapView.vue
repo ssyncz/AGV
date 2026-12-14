@@ -72,6 +72,24 @@ const gridYs = computed(() => {
   return Array.from({ length: count + 1 }, (_, index) => extent.value.minY + index)
 })
 
+function axisSamples(values, limit = 6) {
+  if (values.length <= limit) return values
+  const selected = []
+  for (let index = 0; index < limit; index += 1) {
+    selected.push(values[Math.round((index / (limit - 1)) * (values.length - 1))])
+  }
+  return [...new Set(selected)]
+}
+
+const xAxisTicks = computed(() => axisSamples(gridXs.value))
+const yAxisTicks = computed(() => axisSamples(gridYs.value))
+
+function formatCoordinate(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  return Number.isInteger(number) ? String(number) : number.toFixed(1)
+}
+
 const hoverTooltip = computed(() => {
   const node = hoveredNode.value
   if (!node) return null
@@ -232,10 +250,35 @@ function clearPath() {
         </div>
       </div>
       <div class="panel-body">
+        <div class="map-axis-summary">
+          <span><strong>横轴 X</strong>{{ formatCoordinate(extent.minX) }} → {{ formatCoordinate(extent.maxX) }}</span>
+          <span><strong>纵轴 Y</strong>{{ formatCoordinate(extent.minY) }} → {{ formatCoordinate(extent.maxY) }}</span>
+          <small>地图可横向滚动以查看完整坐标刻度</small>
+        </div>
         <div class="map-canvas warehouse-map">
-          <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图">
+          <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AGV 路径规划地图，横轴为 X 坐标，纵轴为 Y 坐标">
             <line v-for="x in gridXs" :key="`v-${x}`" class="map-grid-line" :x1="coordinatePoint(x, extent.minY).x" :y1="coordinatePoint(x, extent.minY).y" :x2="coordinatePoint(x, extent.maxY).x" :y2="coordinatePoint(x, extent.maxY).y" />
             <line v-for="y in gridYs" :key="`h-${y}`" class="map-grid-line" :x1="coordinatePoint(extent.minX, y).x" :y1="coordinatePoint(extent.minX, y).y" :x2="coordinatePoint(extent.maxX, y).x" :y2="coordinatePoint(extent.maxX, y).y" />
+            <line :x1="padding" :x2="width - padding" :y1="height - padding" :y2="height - padding" class="map-axis-line" />
+            <line :x1="padding" :x2="padding" :y1="padding" :y2="height - padding" class="map-axis-line" />
+            <text
+              v-for="x in xAxisTicks"
+              :key="`x-label-${x}`"
+              :x="coordinatePoint(x, extent.minY).x"
+              :y="height - 16"
+              text-anchor="middle"
+              class="map-axis-tick"
+            >{{ formatCoordinate(x) }}</text>
+            <text
+              v-for="y in yAxisTicks"
+              :key="`y-label-${y}`"
+              x="17"
+              :y="coordinatePoint(extent.minX, y).y + 4"
+              text-anchor="middle"
+              class="map-axis-tick"
+            >{{ formatCoordinate(y) }}</text>
+            <text :x="width / 2" :y="height - 2" text-anchor="middle" class="map-axis-title">X 坐标</text>
+            <text x="18" y="13" text-anchor="middle" class="map-axis-title">Y 坐标</text>
             <line v-for="edge in edges" :key="edge.id" class="map-edge" :x1="point(edge.start_node).x" :y1="point(edge.start_node).y" :x2="point(edge.end_node).x" :y2="point(edge.end_node).y" />
             <rect v-for="item in obstacles" :key="item.id" class="map-obstacle" v-bind="obstacleRect(item)" rx="3" />
             <g v-for="(route, index) in visibleRoutes" :key="route.task_id" class="route-group">
@@ -363,6 +406,27 @@ function clearPath() {
 </template>
 
 <style scoped>
+.map-axis-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text-soft);
+  background: var(--fill-1);
+  font-size: 11px;
+}
+.map-axis-summary span { display: inline-flex; align-items: center; gap: 7px; }
+.map-axis-summary strong { color: var(--text); font-size: 10.5px; }
+.map-axis-summary small { margin-left: auto; color: var(--muted); }
+.warehouse-map { overflow: auto; }
+.warehouse-map svg { min-width: 760px; }
+.map-axis-line { stroke: var(--line-strong); stroke-width: 1; }
+.map-axis-tick { fill: var(--muted); font-family: var(--font-mono); font-size: 10px; font-variant-numeric: tabular-nums; }
+.map-axis-title { fill: var(--text-soft); font-family: var(--font-title); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
 .map-route-deadhead {
   fill: none;
   stroke-width: 3;
