@@ -1,10 +1,12 @@
 <script setup>
+import InkMetric from '../components/InkMetric.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ActionMenu from '../components/ActionMenu.vue'
+import DecisionFlow from '../components/DecisionFlow.vue'
 
 const emit = defineEmits(['notify'])
 const router = useRouter()
@@ -454,10 +456,10 @@ onUnmounted(() => {
 
     <div class="panel-body">
       <div v-if="!diagnosisResultPage" class="grid stats-grid">
-        <div class="mini-stat panel"><span>累计诊断</span><strong>{{ overview.total || 0 }}</strong></div>
-        <div class="mini-stat panel"><span>平均置信度</span><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></div>
-        <div class="mini-stat panel"><span>模型准确率</span><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></div>
-        <div class="mini-stat panel"><span>状态类别</span><strong>3</strong></div>
+        <InkMetric class="mini-stat panel" label="累计诊断" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="平均置信度" icon="lens" tone="violet"><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="模型准确率" icon="dart" tone="jade"><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="状态类别" icon="insert" tone="gold"><strong>3</strong></InkMetric>
       </div>
 
       <!-- 训练数据集对比：ai4i（46 条 worn）vs NASA 铣削（760 条 worn） -->
@@ -571,11 +573,20 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="panel-body">
-            <div v-if="result" class="grid metric-grid">
-              <div class="optimization-metric"><span>综合状态</span><strong :style="{ color: STATE_COLORS[result.predicted_state] }">{{ result.predicted_state_label }}</strong></div>
-              <div class="optimization-metric"><span>样本数量</span><strong>{{ result.sample_count }}</strong></div>
-              <div class="optimization-metric"><span>末样本置信度</span><strong>{{ (result.confidence * 100).toFixed(1) }}%</strong></div>
-              <div class="optimization-metric"><span>规则告警</span><strong>{{ result.rule_alerts.length }}</strong></div>
+            <div v-if="result" class="grid metric-grid diagnosis-metrics">
+              <InkMetric class="optimization-metric status-tile" label="综合状态" :icon="result.predicted_state === 'fault' ? 'dart' : 'blade'" :tone="result.predicted_state === 'fault' ? 'red' : result.predicted_state === 'worn' ? 'gold' : 'jade'" :class="`badge-${result.predicted_state}`"><strong>{{ result.predicted_state_label }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="样本数量" icon="book" tone="indigo"><strong>{{ result.sample_count }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="末样本置信度" icon="lens" tone="violet"><strong>{{ (result.confidence * 100).toFixed(1) }}%</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="规则告警" icon="bell" tone="gold"><strong>{{ result.rule_alerts.length }}</strong></InkMetric>
+            </div>
+            <div v-if="result" class="decision-flow-wrap mt-12">
+              <DecisionFlow
+                :state="result.predicted_state"
+                :rule-count="(result.rule_alerts || []).length"
+                :anomaly-ratio="anomalyInfo?.flagged_ratio ?? null"
+                :anomaly-high="anomalyHigh"
+                :anomaly-method="anomalyInfo?.method || 'ECOD'"
+              />
             </div>
             <InkEmptyState v-else image="inspection" title="暂无诊断结果" />
 
@@ -764,9 +775,9 @@ onUnmounted(() => {
           </div>
           <div class="panel-body">
             <div class="grid metric-grid">
-              <div class="optimization-metric"><span>剩余寿命</span><strong>{{ toolAdvice.remaining_minutes }} 分钟</strong></div>
-              <div class="optimization-metric"><span>下一单需求</span><strong>{{ toolAdvice.required_minutes }} 分钟</strong></div>
-              <div class="optimization-metric"><span>建议窗口</span><strong>{{ toolAdvice.suggested_window }}</strong></div>
+              <InkMetric class="optimization-metric" label="剩余寿命" icon="blade" tone="jade"><strong>{{ toolAdvice.remaining_minutes }} 分钟</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="下一单需求" icon="cart" tone="jade"><strong>{{ toolAdvice.required_minutes }} 分钟</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="建议窗口" icon="calendar" tone="indigo"><strong>{{ toolAdvice.suggested_window }}</strong></InkMetric>
             </div>
             <ul v-if="toolAdvice.reasons?.length" class="tool-reasons mt-12">
               <li v-for="reason in toolAdvice.reasons" :key="reason">{{ reason }}</li>
@@ -865,6 +876,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.diagnosis-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
 .tool-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .tool-card { padding: 14px 16px; display: grid; gap: 12px; }
 .tool-card-off { opacity: 0.62; }
