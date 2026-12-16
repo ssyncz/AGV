@@ -239,7 +239,11 @@ async function runAction(task, action) {
             <div class="status-tile badge-completed"><span class="ink-model-name"><InkMark icon="blade" tone="green" />已完成</span><strong>{{ group.completedCount }}</strong></div>
           </div>
           <div class="workorder-entry-foot">
-            <span class="badge badge-assigned">{{ group.assignedCount + group.inProgressCount }} 个执行中/已分配</span>
+            <div class="workorder-entry-status">
+              <StatusBadge v-if="group.pendingCount" status="pending" :label="`${group.pendingCount} 待调度`" />
+              <StatusBadge v-if="group.assignedCount + group.inProgressCount" status="in_progress" :label="`${group.assignedCount + group.inProgressCount} 执行中`" />
+              <StatusBadge v-if="group.completedCount" status="completed" :label="`${group.completedCount} 已完成`" />
+            </div>
             <span class="link-btn">{{ group.scheduleRunCount }} 个排期 · 查看任务顺序</span>
           </div>
         </RouterLink>
@@ -347,7 +351,7 @@ async function runAction(task, action) {
 
 <style scoped>
 .workorder-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.workorder-entry { display: grid; gap: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
+.workorder-entry { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-entry:hover { border-color: var(--accent-line); background: var(--fill-2); transform: translateY(-1px); }
 .workorder-entry-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .workorder-entry-no { color: var(--text); font-size: 14px; font-weight: 800; }
@@ -363,6 +367,14 @@ async function runAction(task, action) {
 .workorder-context-strip span { font-size: 12px; }
 .workorder-entry-stats .ink-mark, .workorder-context-strip .ink-mark { width: 20px; height: 20px; font-size: 10px; }
 .workorder-context-strip strong { font-size: 15px; }
+
+.workorder-entry-stats .tone-blue { --metric-tone: var(--blue); }
+.workorder-entry-stats .tone-amber { --metric-tone: var(--amber); }
+.workorder-entry-stats .tone-green { --metric-tone: var(--green); }
+.workorder-context-strip .tone-blue { --metric-tone: var(--blue); }
+.workorder-context-strip .tone-amber { --metric-tone: var(--amber); }
+.workorder-context-strip .tone-purple { --metric-tone: var(--purple); }
+.workorder-context-strip .tone-green { --metric-tone: var(--green); }
 .dispatch-order-badge { display: inline-grid; place-items: center; min-width: 34px; padding: 4px 7px; border-radius: 8px; background: var(--tint-green); color: var(--ok-fg); font-size: 12px; font-weight: 800; }
 .schedule-run-stack { display: grid; gap: 14px; }
 .schedule-run-panel { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }

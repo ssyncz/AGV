@@ -4,6 +4,7 @@ import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
 import InkPageSummary from '../components/InkPageSummary.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
+import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -169,7 +170,8 @@ async function createTask() {
               <span v-if="task.due_at" class="cell-sub">交期 {{ new Date(task.due_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
             </span>
             <span class="tag">{{ task.pickup_node_detail?.code }} → {{ task.dropoff_node_detail?.code }}</span>
-            <span :class="`priority-${task.priority}`">P{{ task.priority }}</span>
+            <StatusBadge :status="task.status" :label="task.status_display" />
+            <span class="priority-chip" :class="`priority-${task.priority}`">P{{ task.priority }}</span>
           </label>
           <InkEmptyState v-if="!pendingTasks.length" image="dispatch" :title="online ? '暂无待调度任务' : '暂无法读取调度任务'" />
         </div>
@@ -230,5 +232,12 @@ async function createTask() {
 .dispatch-grid { grid-template-columns: minmax(0, 1fr); }
 .dispatch-summary { margin-bottom: 0; }
 .dispatch-grid .panel { grid-column: 1 / -1; }
-.dispatch-grid .task-select-list { max-height: 320px; }
+.dispatch-grid .task-select-list { max-height: 470px; }
+.dispatch-grid .panel-body { padding: 18px; }
+@media (max-width: 760px) {
+  .task-select-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .task-select-row .tag,
+  .task-select-row .badge { grid-column: 2; justify-self: start; }
+  .task-select-row .priority-chip { grid-column: 3; grid-row: 1; }
+}
 </style>
