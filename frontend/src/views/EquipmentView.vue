@@ -594,13 +594,13 @@ onUnmounted(() => {
               <div class="worn-head">
                 <span class="worn-lamp" :class="{ on: wornWarning.worn_alert }"></span>
                 <strong>刀具磨损预警</strong>
-                <span class="worn-state" :class="{ on: wornWarning.worn_alert }">
-                  {{ wornWarning.worn_alert ? '需要换刀' : '磨损正常' }}
+                <span class="worn-state" :class="{ on: wornWarning.worn_alert || wornWarning.error }">
+                  {{ wornWarning.error ? '磨损检测不可用' : wornWarning.worn_alert ? '磨损预警' : '未触发磨损预警' }}
                 </span>
-                <span class="muted small">检测头 AUROC {{ wornWarning.detector_metrics?.auroc ?? '--' }}</span>
+                <span v-if="!wornWarning.error" class="muted small">检测头 AUROC {{ wornWarning.detector_metrics?.auroc ?? '--' }}</span>
               </div>
-              <div class="worn-score-row">
-                <span class="muted small">worn 概率</span>
+              <div v-if="!wornWarning.error" class="worn-score-row">
+                <span class="muted small">磨损得分</span>
                 <div class="worn-track">
                   <div class="worn-fill" :style="{ width: `${wornScorePct}%` }"></div>
                   <div class="worn-threshold-mark" :style="{ left: `${(wornWarning.worn_threshold || 0.6) * 100}%` }"></div>
@@ -608,7 +608,7 @@ onUnmounted(() => {
                 <strong>{{ wornScorePct }}%</strong>
               </div>
               <div class="worn-foot">
-                <span class="muted small">阈值 {{ wornWarning.worn_threshold }}</span>
+                <span v-if="!wornWarning.error" class="muted small">阈值 {{ wornWarning.worn_threshold }}</span>
                 <span v-if="wornWarning.error" class="small" style="color: var(--red)">{{ wornWarning.error }}</span>
               </div>
             </div>
@@ -929,9 +929,9 @@ onUnmounted(() => {
 .worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--type-label); }
 .worn-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
 .worn-lamp.on { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); animation: worn-blink 1.2s infinite; }
-.worn-state { font-size: 11px; color: var(--green); }
+.worn-state { font-size: var(--type-meta); color: var(--green); }
 .worn-state.on { color: var(--warn-fg); font-weight: 600; }
-.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: 12px; color: var(--text-soft); }
+.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: var(--type-label); color: var(--text-soft); }
 .worn-track { position: relative; height: 10px; border-radius: 6px; background: var(--track-bg); overflow: hidden; }
 .worn-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--green), var(--amber) 60%, var(--red)); transition: width .3s ease; }
 .worn-threshold-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-soft); opacity: .55; }

@@ -29,6 +29,7 @@ from rest_framework.views import APIView
 from . import datasets
 from .services_supervised import segment_crack, status as deepcrack_status
 from .services_defect import classify_defect, status as defect_status
+from .services_defect_localization import annotate_defect, locate_defect, rejection_decision
 from .services_detector import status as detector_status
 from .services_algo import (
     anomalib_available,
@@ -203,8 +204,24 @@ class DefectClassifyView(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         started = time.perf_counter()
+        device = request.data.get("device") or "cpu"
         try:
-            result = classify_defect(image, device=request.data.get("device") or "cpu")
+            result = classify_defect(image, device=device)
+            decision = rejection_decision(result)
+            verdict = "uncertain" if decision["uncertain"] else "defect"
+            location = {"boxes": [], "objects": []}
+            if verdict == "defect":
+                location = locate_defect(
+                    image, predicted_class=decision["raw_predicted_class"],
+                    confidence=decision["confidence"], device=device,
+                )
+            else:
+                result["predicted_label"] = "不属于6类缺陷或无缺陷，请人工复核"
+            annotated = annotate_defect(
+                image, verdict=verdict, predicted_class=result.get("predicted_class"),
+                predicted_label=result["predicted_label"], confidence=decision["confidence"],
+                objects=location["objects"],
+            )
         except RuntimeError as exc:
             return Response({"detail": str(exc), **defect_status()},
                             status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -213,6 +230,9 @@ class DefectClassifyView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         result.update({
+            **decision,
+            **location,
+            "verdict": verdict,
             "task_type": "defect",
             "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
             "width": int(image.shape[1]),
@@ -220,26 +240,32 @@ class DefectClassifyView(APIView):
         })
         try:
             quality_result = _resolve_quality_result(
-                request, fallback="fail" if work_order else "not_assessed"
+                request, fallback="fail" if work_order and verdict == "defect" else "not_assessed"
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         analysis = {
-            "result": result.get("predicted_class", "defect"),
-            "count": 1,
+            "result": verdict,
+            "count": len(location["objects"]),
             "elapsed_ms": result["elapsed_ms"],
             "params": {},
             "width": result["width"],
             "height": result["height"],
+            "algorithm": "neu_cnn",
+            "record_metrics": {
+                "raw_predicted_class": decision["raw_predicted_class"],
+                "confidence": decision["confidence"],
+                "rejection_reason": decision["reason"],
+            },
         }
         record = _save_record(
             "defect",
             source,
             name,
             image,
-            image,
+            annotated,
             analysis,
-            [{"class": result.get("predicted_class"), "label": result.get("predicted_label")}],
+            location["objects"],
             work_order=work_order,
             quality_result=quality_result,
         )

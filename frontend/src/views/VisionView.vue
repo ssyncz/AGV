@@ -61,7 +61,7 @@ const frangiParams = ref({
 })
 const workpieceParams = ref({ min_area: 300, approx_epsilon: 0.02, morph_kernel: 5 })
 // 缺陷检测（YOLOv8n）：一次给出外接框 + 类别 + 置信度
-const detectorParams = ref({ conf: 0.25, iou: 0.45 })
+const detectorParams = ref({ conf: 0.25, iou: 0.45, tiled: false, tile_conf: 0.4 })
 
 const currentMode = computed(() => MODES.find((item) => item.key === mode.value) || MODES[0])
 const detectorAvailable = computed(() => Boolean(algoStatus.value?.detector?.available))
@@ -449,6 +449,14 @@ onUnmounted(() => {
                   <label>重叠抑制 IoU</label>
                   <input v-model.number="detectorParams.iou" class="input" type="number" step="0.05" min="0.1" max="0.9" />
                 </div>
+                <label class="check-inline">
+                  <input v-model="detectorParams.tiled" type="checkbox" />
+                  大图分块检测
+                </label>
+                <div v-if="detectorParams.tiled" class="field">
+                  <label>分块置信度下限</label>
+                  <input v-model.number="detectorParams.tile_conf" class="input" type="number" step="0.05" min="0.05" max="0.95" />
+                </div>
               </template>
               <template v-if="mode === 'workpiece'">
                 <div class="field">
@@ -552,9 +560,9 @@ onUnmounted(() => {
             <template v-else-if="result && result.task_type === 'defect'">
               <div class="notice mt-16" :class="result.count ? 'error' : 'success'">
                 <strong v-if="result.count">
-                  判定：检出 {{ result.count }} 处缺陷（主类 {{ result.objects[0].label }}）
+                  {{ result.tile_count ? '待复核：' : '' }}检出 {{ result.count }} 处缺陷（主类 {{ result.objects[0].label }}）
                 </strong>
-                <strong v-else>判定：未检出缺陷</strong>
+                <strong v-else>未检出缺陷，待确认</strong>
                 <span v-if="result.count">（最高置信度 {{ (result.objects[0].confidence * 100).toFixed(1) }}%）</span>
               </div>
               <div class="grid metric-grid mt-16">
@@ -563,6 +571,7 @@ onUnmounted(() => {
                 <InkMetric class="optimization-metric" label="模型" icon="dart" tone="violet"><strong>{{ result.model || 'YOLOv8n' }}</strong></InkMetric>
                 <InkMetric class="optimization-metric" label="原图尺寸" icon="lens" tone="violet"><strong>{{ result.width }}×{{ result.height }}</strong></InkMetric>
                 <InkMetric class="optimization-metric" label="耗时" icon="calendar" tone="indigo"><strong>{{ result.elapsed_ms }} ms</strong></InkMetric>
+                <InkMetric v-if="result.tile_count" class="optimization-metric" label="额外分块" icon="lens" tone="indigo"><strong>{{ result.tile_count }}</strong></InkMetric>
               </div>
               <div class="legend-list mt-16">
                 <span v-for="(value, key) in result.class_counts || {}" :key="key" class="tag">

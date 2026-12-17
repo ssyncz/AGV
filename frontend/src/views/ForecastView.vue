@@ -494,6 +494,7 @@ async function viewRun(run) {
       selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
       model_requested: record.model_name,
       metrics: {
+        ...record.metrics?.[record.selected_model],
         mae: record.mae,
         rmse: record.rmse,
         mape: record.mape,
@@ -686,6 +687,8 @@ onUnmounted(() => {
               <InkMetric class="optimization-metric" label="MAE" icon="abacus" tone="indigo"><strong>{{ selectedMetrics.mae }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="RMSE" icon="compass" tone="violet"><strong>{{ selectedMetrics.rmse }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="MAPE" icon="lens" tone="gold"><strong>{{ selectedMetrics.mape }}%</strong></InkMetric>
+              <InkMetric v-if="selectedMetrics.wape != null" class="optimization-metric" label="WAPE（含零订单期）" icon="compass" tone="indigo"><strong>{{ selectedMetrics.wape }}%</strong></InkMetric>
+              <InkMetric v-if="selectedMetrics.mean_bias != null" class="optimization-metric" label="平均偏差（预测−实际）" icon="abacus" tone="jade"><strong>{{ selectedMetrics.mean_bias > 0 ? '+' : '' }}{{ selectedMetrics.mean_bias }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="预测期数" icon="calendar" tone="green"><strong>{{ result.horizon }}</strong></InkMetric>
             </div>
             <InkEmptyState v-else image="forecast" title="暂无预测结果" />

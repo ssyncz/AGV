@@ -18,7 +18,7 @@ const toast = ref(null)
 const sidebarCollapsed = ref(false)
 let pollTimer = null
 let toastTimer = null
-const liveRoutes = new Set(['workbench', 'dispatch', 'tasks', 'map', 'agvs'])
+const liveRoutes = new Set(['workbench', 'dispatch', 'tasks', 'map', 'twin', 'agvs'])
 
 try {
   sidebarCollapsed.value = window.localStorage.getItem('agv-sidebar-collapsed') === '1'
@@ -70,6 +70,7 @@ const navigation = [
       { path: '/dispatch', label: 'AGV 调度' },
       { path: '/tasks', label: '运输任务' },
       { path: '/map', label: '三维地图' },
+      { path: '/twin', label: '三维孪生' },
       { path: '/agvs', label: 'AGV 管理' },
     ],
   },
