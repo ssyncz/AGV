@@ -6,7 +6,6 @@ import PortalView from './views/PortalView.vue'
 import DispatchView from './views/DispatchView.vue'
 import EquipmentView from './views/EquipmentView.vue'
 import ForecastView from './views/ForecastView.vue'
-import MapView from './views/MapView.vue'
 import MasterDataView from './views/MasterDataView.vue'
 import ProductionPlanView from './views/ProductionPlanView.vue'
 import TaskView from './views/TaskView.vue'
@@ -22,7 +21,7 @@ const routes = [
   { path: '/alerts', name: 'alerts', component: AlertCenterView, meta: { title: '告警中心' } },
   { path: '/dispatch', name: 'dispatch', component: DispatchView, meta: { title: 'AGV 调度' } },
   { path: '/tasks', name: 'tasks', component: TaskView, meta: { title: '运输任务' } },
-  { path: '/map', name: 'map', component: MapView, meta: { title: '地图监控' } },
+  { path: '/map', name: 'map', component: () => import('./views/MapView.vue'), meta: { title: '三维地图' } },
   { path: '/twin', name: 'twin', component: TwinView, meta: { title: '三维孪生' } },
   { path: '/plans', name: 'plans', component: ProductionPlanView, meta: { title: '生产计划' } },
   { path: '/agvs', name: 'agvs', component: AgvView, meta: { title: 'AGV 管理' } },

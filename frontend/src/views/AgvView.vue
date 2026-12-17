@@ -1,4 +1,5 @@
 <script setup>
+import InkMetric from '../components/InkMetric.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { api } from '../api'
@@ -34,10 +35,10 @@ async function changeStatus(agv, event) {
     </div>
     <div class="panel-body">
       <div class="grid stats-grid fleet-stats">
-        <div class="mini-stat panel status-tile badge-idle"><span>空闲车辆</span><strong>{{ agvs.filter(v => v.status === 'idle').length }}</strong></div>
-        <div class="mini-stat panel status-tile badge-busy"><span>执行任务</span><strong>{{ agvs.filter(v => v.status === 'busy').length }}</strong></div>
-        <div class="mini-stat panel status-tile badge-charging"><span>充电车辆</span><strong>{{ agvs.filter(v => v.status === 'charging').length }}</strong></div>
-        <div class="mini-stat panel status-tile badge-fault"><span>异常/离线</span><strong>{{ agvs.filter(v => ['error', 'offline'].includes(v.status)).length }}</strong></div>
+        <InkMetric class="mini-stat panel status-tile badge-idle" label="空闲车辆" icon="fan" tone="green"><strong>{{ agvs.filter(v => v.status === 'idle').length }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel status-tile badge-busy" label="执行任务" icon="cart" tone="jade"><strong>{{ agvs.filter(v => v.status === 'busy').length }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel status-tile badge-charging" label="充电车辆" icon="bell" tone="gold"><strong>{{ agvs.filter(v => v.status === 'charging').length }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel status-tile badge-fault" label="异常/离线" icon="dart" tone="red"><strong>{{ agvs.filter(v => ['error', 'offline'].includes(v.status)).length }}</strong></InkMetric>
       </div>
       <div class="table-wrap mt-16">
         <table>

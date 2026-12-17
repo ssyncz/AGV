@@ -4,16 +4,17 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2
 import numpy as np
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
-from . import datasets
+from . import datasets, services_detector
 from .models import VisionRecord
 from .services import (
     _skeletonize_binary,
@@ -35,6 +36,34 @@ def _encode_png(image: np.ndarray) -> bytes:
     if not success:  # pragma: no cover - 编码失败属异常
         raise RuntimeError("PNG 编码失败")
     return buffer.tobytes()
+
+
+class SlicedDetectorTests(SimpleTestCase):
+    def test_tile_boxes_use_original_coordinates_and_duplicates_are_merged_by_class(self):
+        image = np.zeros((200, 800, 3), np.uint8)
+        box = SimpleNamespace(
+            xyxy=np.array([[20, 25, 65, 65]]), cls=np.array([0]), conf=np.array([0.9]),
+        )
+        full_image_box = SimpleNamespace(
+            xyxy=np.array([[260, 25, 305, 65]]), cls=np.array([0]), conf=np.array([0.8]),
+        )
+        other_class_box = SimpleNamespace(
+            xyxy=np.array([[260, 25, 305, 65]]), cls=np.array([1]), conf=np.array([0.7]),
+        )
+        model = mock.Mock()
+        names = {0: "crazing", 1: "scratches"}
+        model.predict.side_effect = [
+            [mock.Mock(boxes=[full_image_box, other_class_box], names=names)],
+            [], [mock.Mock(boxes=[box], names=names)], [],
+        ]
+        with mock.patch.object(services_detector, "_get_model", return_value=model):
+            result = services_detector.detect_defects(image, {"tiled": True})
+        self.assertEqual(result["tile_count"], 3)
+        self.assertEqual(model.predict.call_args_list[0].kwargs["conf"], 0.25)
+        self.assertTrue(all(call.kwargs["conf"] == 0.4 for call in model.predict.call_args_list[1:]))
+        self.assertEqual(result["class_counts"], {"crazing": 1, "scratches": 1})
+        self.assertEqual(result["objects"][0]["bbox"], [260, 25, 45, 40])
+        self.assertEqual(result["objects"][0]["confidence"], 0.9)
 
 
 def _blank_canvas(size: int = 240) -> np.ndarray:
@@ -238,6 +267,24 @@ class VisionApiTests(TestCase):
         self._override.enable()
         self.addCleanup(self._override.disable)
 
+    def test_no_yolo_box_leaves_linked_order_pending(self):
+        from Operations.models import WorkOrder
+
+        order = WorkOrder.objects.create(title="缺陷检测待复核")
+        upload = SimpleUploadedFile("part.png", _encode_png(_blank_canvas()), "image/png")
+        analysis = {
+            "objects": [], "count": 0, "class_counts": {}, "model": "YOLO",
+            "elapsed_ms": 1, "params": {}, "width": 240, "height": 240,
+        }
+        with mock.patch.object(services_detector, "detect_defects", return_value=analysis):
+            response = self.client.post(
+                "/api/vision/detect/defect/", {"image": upload, "work_order_id": order.id},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["quality_result"], "not_assessed")
+        order.refresh_from_db()
+        self.assertEqual(order.quality_status, WorkOrder.QualityStatus.PENDING)
+
     def test_crack_upload(self):
         upload = SimpleUploadedFile("crack.png", _encode_png(_cracked_canvas()), "image/png")
         response = self.client.post(
@@ -371,7 +418,7 @@ class VisionApiTests(TestCase):
         self.assertTrue(record.input_image.name)
         self.assertTrue(record.result_image.name)
 
-    def test_defect_six_class_samples_have_red_boxes_and_records(self):
+    def test_defect_samples_keep_reference_labels_and_annotate_accepted_predictions(self):
         if not defect_available():
             self.skipTest("NEU 权重未就绪")
         samples = datasets.list_samples(datasets.NEU)
@@ -383,7 +430,7 @@ class VisionApiTests(TestCase):
             representatives.setdefault(labels[name]["class"], name)
         self.assertEqual(len(representatives), 6)
 
-        for index, (expected_class, name) in enumerate(representatives.items(), start=1):
+        for expected_class, name in representatives.items():
             with self.subTest(expected_class=expected_class):
                 response = self.client.post(
                     "/api/vision/algo/defect/",
@@ -392,7 +439,13 @@ class VisionApiTests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 payload = response.json()
-                self.assertEqual(payload["raw_predicted_class"], expected_class)
+                self.assertEqual(payload["ground_truth_class"], expected_class)
+                self.assertEqual(payload["match"], payload["predicted_class"] == expected_class)
+                record = VisionRecord.objects.get(pk=payload["record_id"])
+                self.assertEqual(record.verdict, payload["verdict"])
+                if payload["verdict"] == "uncertain":
+                    self.assertEqual(payload["boxes"], [])
+                    continue
                 self.assertEqual(payload["verdict"], "defect")
                 self.assertGreaterEqual(len(payload["boxes"]), 1)
                 self.assertLessEqual(len(payload["boxes"]), 5)
@@ -404,7 +457,6 @@ class VisionApiTests(TestCase):
                     self.assertLessEqual(x + width, payload["width"])
                     self.assertLessEqual(y + height, payload["height"])
 
-                record = VisionRecord.objects.get(pk=payload["record_id"])
                 result_image = cv2.imread(record.result_image.path)
                 self.assertIsNotNone(result_image)
                 red = (

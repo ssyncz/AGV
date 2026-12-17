@@ -1,4 +1,5 @@
 <script setup>
+import InkMetric from '../components/InkMetric.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -60,7 +61,7 @@ const frangiParams = ref({
 })
 const workpieceParams = ref({ min_area: 300, approx_epsilon: 0.02, morph_kernel: 5 })
 // 缺陷检测（YOLOv8n）：一次给出外接框 + 类别 + 置信度
-const detectorParams = ref({ conf: 0.25, iou: 0.45 })
+const detectorParams = ref({ conf: 0.25, iou: 0.45, tiled: false, tile_conf: 0.4 })
 
 const currentMode = computed(() => MODES.find((item) => item.key === mode.value) || MODES[0])
 const detectorAvailable = computed(() => Boolean(algoStatus.value?.detector?.available))
@@ -97,6 +98,31 @@ const previewUrl = computed(() => {
   return api.visionSampleImageUrl(sampleGroup.value, sampleName.value)
 })
 const objects = computed(() => result.value?.objects || [])
+
+const resultSignature = computed(() => {
+  const r = result.value
+  if (!r) return 'none'
+  return `${r.task_type}-${r.record_id ?? ''}-${r.elapsed_ms ?? ''}-${r.count ?? ''}`
+})
+
+const bboxObjects = computed(() => {
+  const r = result.value
+  if (!r || !Array.isArray(r.objects) || !r.width || !r.height) return []
+  return r.objects.filter((item) => Array.isArray(item.bbox) && item.bbox.length === 4)
+})
+
+function bboxStyle(item, index) {
+  const r = result.value
+  const [x, y, w, h] = item.bbox
+  return {
+    left: `${(x / r.width) * 100}%`,
+    top: `${(y / r.height) * 100}%`,
+    width: `${(w / r.width) * 100}%`,
+    height: `${(h / r.height) * 100}%`,
+    '--delay': `${index * 120}ms`,
+  }
+}
+
 const linkableWorkOrders = computed(() => workOrders.value.filter((item) => !['completed', 'cancelled'].includes(item.status)))
 const filteredRecords = computed(() => records.value.filter((record) =>
   !recordStatusFilter.value || record.quality_result === recordStatusFilter.value))
@@ -284,10 +310,10 @@ onUnmounted(() => {
 
     <div class="panel-body">
       <div v-if="!resultPage" class="grid stats-grid">
-        <div class="mini-stat panel"><span>累计检测</span><strong>{{ overview.total || 0 }}</strong></div>
-        <div class="mini-stat panel"><span>裂纹检出率</span><strong>{{ overview.crack_hit_rate || 0 }}%</strong></div>
-        <div class="mini-stat panel"><span>平均耗时</span><strong>{{ overview.average_elapsed_ms || 0 }} ms</strong></div>
-        <div class="mini-stat panel"><span>内置数据集</span><strong class="vision-mini-value">{{ datasetCounts }}</strong></div>
+        <InkMetric class="mini-stat panel" label="累计检测" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="裂纹检出率" icon="blade" tone="jade"><strong>{{ overview.crack_hit_rate || 0 }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="平均耗时" icon="calendar" tone="indigo"><strong>{{ overview.average_elapsed_ms || 0 }} ms</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="内置数据集" icon="book" tone="indigo"><strong class="vision-mini-value">{{ datasetCounts }}</strong></InkMetric>
       </div>
 
       <div
@@ -423,6 +449,14 @@ onUnmounted(() => {
                   <label>重叠抑制 IoU</label>
                   <input v-model.number="detectorParams.iou" class="input" type="number" step="0.05" min="0.1" max="0.9" />
                 </div>
+                <label class="check-inline">
+                  <input v-model="detectorParams.tiled" type="checkbox" />
+                  大图分块检测
+                </label>
+                <div v-if="detectorParams.tiled" class="field">
+                  <label>分块置信度下限</label>
+                  <input v-model.number="detectorParams.tile_conf" class="input" type="number" step="0.05" min="0.05" max="0.95" />
+                </div>
               </template>
               <template v-if="mode === 'workpiece'">
                 <div class="field">
@@ -473,51 +507,71 @@ onUnmounted(() => {
           <div class="panel-body">
             <div class="vision-compare">
               <figure class="vision-figure">
-                <figcaption class="cell-sub">输入图像</figcaption>
-                <img v-if="previewUrl" class="vision-preview" :src="previewUrl" alt="输入图像" />
+                <figcaption class="cell-sub">输入图像<template v-if="bboxObjects.length">（检出 {{ bboxObjects.length }} 处）</template></figcaption>
+                <div v-if="previewUrl" class="vision-overlay">
+                  <img class="vision-preview" :src="previewUrl" alt="输入图像" />
+                  <TransitionGroup name="bbox" tag="div" class="bbox-layer">
+                    <div
+                      v-for="(item, index) in bboxObjects"
+                      :key="`${resultSignature}-${index}`"
+                      class="bbox"
+                      :style="bboxStyle(item, index)"
+                    >
+                      <span class="bbox-tag">{{ item.label }} {{ Math.round((item.confidence || 0) * 100) }}%</span>
+                    </div>
+                  </TransitionGroup>
+                </div>
                 <div v-else class="vision-placeholder">未选择图片</div>
               </figure>
               <figure class="vision-figure">
                 <figcaption class="cell-sub">结果图像</figcaption>
-                <img v-if="result && result.image_url" class="vision-preview" :src="result.image_url" alt="检测结果" />
+                <img
+                  v-if="result && result.image_url"
+                  :key="resultSignature"
+                  class="vision-preview"
+                  :class="{ 'mask-reveal': result.task_type === 'crack' }"
+                  :src="result.image_url"
+                  alt="检测结果"
+                />
                 <div v-else-if="result" class="vision-placeholder">该任务无标注结果图</div>
                 <div v-else class="vision-placeholder">尚未检测</div>
               </figure>
             </div>
 
             <template v-if="result && result.task_type === 'crack'">
-              <div class="notice mt-16" :class="result.result === 'crack' ? 'warning' : 'success'">
+              <div class="notice mt-16" :class="result.result === 'crack' ? 'error' : 'success'">
                 <strong>{{ result.result === 'crack' ? '判定：检出裂纹' : '判定：未见裂纹' }}</strong>
                 <span v-if="result.fallback">（DeepCrack 不可用，已回退到 Frangi 传统方法）</span>
                 <span v-else-if="result.result === 'crack' && !result.localized">（置信分超过阈值但未定位到裂纹区域，建议人工复核）</span>
               </div>
               <div class="grid metric-grid mt-16">
-                <div class="optimization-metric"><span>判定结果</span><strong>{{ result.result === 'crack' ? 'crack' : 'normal' }}</strong></div>
-                <div class="optimization-metric"><span>算法</span><strong>{{ result.algorithm === 'deepcrack' ? 'DeepCrack' : 'Frangi' }}</strong></div>
-                <div class="optimization-metric"><span>裂纹区域数</span><strong>{{ result.count }}</strong></div>
-                <div class="optimization-metric"><span>置信分</span><strong>{{ result.score }}</strong></div>
-                <div v-if="result.algorithm === 'deepcrack'" class="optimization-metric"><span>裂纹覆盖率</span><strong>{{ result.coverage ?? '--' }}</strong></div>
-                <div v-if="result.algorithm === 'deepcrack'" class="optimization-metric"><span>最大概率</span><strong>{{ result.max_prob ?? '--' }}</strong></div>
-                <div v-if="result.algorithm !== 'deepcrack'" class="optimization-metric"><span>最大脊响应</span><strong>{{ result.max_response ?? '--' }}</strong></div>
-                <div class="optimization-metric"><span>原图尺寸</span><strong>{{ result.width }}×{{ result.height }}</strong></div>
-                <div class="optimization-metric"><span>耗时</span><strong>{{ result.elapsed_ms }} ms</strong></div>
+                <InkMetric class="optimization-metric" label="判定结果" icon="blade" :tone="result.result === 'crack' ? 'red' : 'green'"><strong>{{ result.result === 'crack' ? 'crack' : 'normal' }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="算法" :icon="result.algorithm === 'deepcrack' ? 'dart' : 'lens'" :tone="result.algorithm === 'deepcrack' ? 'violet' : 'indigo'"><strong>{{ result.algorithm === 'deepcrack' ? 'DeepCrack' : 'Frangi' }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="裂纹区域数" icon="blade" tone="jade"><strong>{{ result.count }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="置信分" icon="lens" tone="violet"><strong>{{ result.score }}</strong></InkMetric>
+                <InkMetric v-if="result.algorithm === 'deepcrack'" class="optimization-metric" label="裂纹覆盖率" icon="compass" tone="jade"><strong>{{ result.coverage ?? '--' }}</strong></InkMetric>
+                <InkMetric v-if="result.algorithm === 'deepcrack'" class="optimization-metric" label="最大概率" icon="dart" tone="gold"><strong>{{ result.max_prob ?? '--' }}</strong></InkMetric>
+                <InkMetric v-else class="optimization-metric" label="最大脊响应" icon="compass" tone="gold"><strong>{{ result.max_response ?? '--' }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="原图尺寸" icon="lens" tone="violet"><strong>{{ result.width }}×{{ result.height }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="耗时" icon="calendar" tone="indigo"><strong>{{ result.elapsed_ms }} ms</strong></InkMetric>
               </div>
             </template>
 
             <template v-else-if="result && result.task_type === 'defect'">
-              <div class="notice mt-16" :class="result.count ? 'warning' : 'success'">
+              <div class="notice mt-16" :class="result.count ? 'error' : 'success'">
                 <strong v-if="result.count">
-                  判定：检出 {{ result.count }} 处缺陷（主类 {{ result.objects[0].label }}）
+                  {{ result.tile_count ? '待复核：' : '' }}检出 {{ result.count }} 处缺陷（主类 {{ result.objects[0].label }}）
                 </strong>
-                <strong v-else>判定：未检出缺陷</strong>
+                <strong v-else>未检出缺陷，待确认</strong>
                 <span v-if="result.count">（最高置信度 {{ (result.objects[0].confidence * 100).toFixed(1) }}%）</span>
               </div>
               <div class="grid metric-grid mt-16">
-                <div class="optimization-metric"><span>缺陷目标数</span><strong>{{ result.count }}</strong></div>
-                <div class="optimization-metric"><span>缺陷类别数</span><strong>{{ Object.keys(result.class_counts || {}).length }}</strong></div>
-                <div class="optimization-metric"><span>模型</span><strong>{{ result.model || 'YOLOv8n' }}</strong></div>
-                <div class="optimization-metric"><span>原图尺寸</span><strong>{{ result.width }}×{{ result.height }}</strong></div>
-                <div class="optimization-metric"><span>耗时</span><strong>{{ result.elapsed_ms }} ms</strong></div>
+                <InkMetric class="optimization-metric" label="缺陷目标数" icon="bell" :tone="result.count ? 'gold' : 'green'"><strong>{{ result.count }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="缺陷类别数" icon="book" tone="jade"><strong>{{ Object.keys(result.class_counts || {}).length }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="模型" icon="dart" tone="violet"><strong>{{ result.model || 'YOLOv8n' }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="原图尺寸" icon="lens" tone="violet"><strong>{{ result.width }}×{{ result.height }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="耗时" icon="calendar" tone="indigo"><strong>{{ result.elapsed_ms }} ms</strong></InkMetric>
+                <InkMetric v-if="result.tile_count" class="optimization-metric" label="额外分块" icon="lens" tone="indigo"><strong>{{ result.tile_count }}</strong></InkMetric>
               </div>
               <div class="legend-list mt-16">
                 <span v-for="(value, key) in result.class_counts || {}" :key="key" class="tag">
@@ -544,10 +598,10 @@ onUnmounted(() => {
 
             <template v-else-if="result">
               <div class="grid metric-grid mt-16">
-                <div class="optimization-metric"><span>识别工件数</span><strong>{{ result.count }}</strong></div>
-                <div class="optimization-metric"><span>类别数</span><strong>{{ Object.keys(result.class_counts || {}).length }}</strong></div>
-                <div class="optimization-metric"><span>原图尺寸</span><strong>{{ result.width }}×{{ result.height }}</strong></div>
-                <div class="optimization-metric"><span>耗时</span><strong>{{ result.elapsed_ms }} ms</strong></div>
+                <InkMetric class="optimization-metric" label="识别工件数" icon="blade" tone="jade"><strong>{{ result.count }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="类别数" icon="book" tone="indigo"><strong>{{ Object.keys(result.class_counts || {}).length }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="原图尺寸" icon="lens" tone="violet"><strong>{{ result.width }}×{{ result.height }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="耗时" icon="calendar" tone="indigo"><strong>{{ result.elapsed_ms }} ms</strong></InkMetric>
               </div>
               <div class="legend-list mt-16">
                 <span v-for="(value, key) in result.class_counts || {}" :key="key" class="tag">
@@ -678,5 +732,67 @@ onUnmounted(() => {
 }
 @media (max-width: 620px) {
   .vision-config-stage .form-grid { grid-template-columns: 1fr; }
+}
+
+/* ---- ⑪ 检测框逐个弹出 ---- */
+.vision-overlay {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+}
+.bbox-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bbox {
+  position: absolute;
+  border: 2px solid var(--red);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 35%, transparent),
+              0 0 12px color-mix(in srgb, var(--red) 30%, transparent);
+  transform-origin: center;
+  animation-delay: var(--delay, 0ms);
+}
+.bbox-tag {
+  position: absolute;
+  top: -1.45em;
+  left: -2px;
+  padding: 1px 5px;
+  border-radius: 3px 3px 3px 0;
+  background: var(--red);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.bbox-enter-active {
+  animation: bbox-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: var(--delay, 0ms);
+}
+.bbox-leave-active {
+  transition: opacity 120ms ease;
+}
+.bbox-leave-to {
+  opacity: 0;
+}
+@keyframes bbox-pop {
+  0%   { opacity: 0; transform: scale(0.55); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ---- ⑫ 裂纹掩膜扩散 ---- */
+.mask-reveal {
+  animation: mask-spread 620ms ease-out both;
+  will-change: clip-path;
+}
+@keyframes mask-spread {
+  from { clip-path: circle(0% at 50% 50%); }
+  to   { clip-path: circle(150% at 50% 50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bbox-enter-active,
+  .mask-reveal { animation: none; }
 }
 </style>

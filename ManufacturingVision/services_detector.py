@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections import Counter
 
 import cv2
 import numpy as np
@@ -49,6 +50,8 @@ DEFAULTS = {
     "imgsz": 320,
     "max_det": 30,
     "device": "auto",
+    "tiled": False,
+    "tile_conf": 0.40,
 }
 
 _model = None
@@ -91,12 +94,14 @@ def _merged(params: dict | None) -> dict:
     for key, value in (params or {}).items():
         if value is None or value == "":
             continue
-        if key in {"conf", "iou"}:
+        if key in {"conf", "iou", "tile_conf"}:
             merged[key] = max(0.01, min(float(value), 0.99))
         elif key in {"imgsz", "max_det"}:
             merged[key] = max(64, min(int(float(value)), 1280))
         elif key == "device":
             merged[key] = str(value)
+        elif key == "tiled":
+            merged[key] = value is True or str(value).strip().lower() in {"true", "1"}
     return merged
 
 
@@ -126,14 +131,15 @@ def _get_model(params: dict):
     return _model
 
 
-def detect_defects(image_bgr: np.ndarray, params: dict | None = None) -> dict:
-    """对整图做缺陷检测，返回每个缺陷的类别 / 置信度 / 外接框。"""
-    resolved = _merged(params)
-    model = _get_model(resolved)
-    height, width = image_bgr.shape[:2]
-    started = time.perf_counter()
+def _tile_origins(length: int, tile_size: int) -> list[int]:
+    end = max(0, length - tile_size)
+    stride = max(1, 3 * tile_size // 4)
+    return [*range(0, end, stride), end]
+
+
+def _predict_region(model, image: np.ndarray, resolved: dict, offset_x: int, offset_y: int) -> list[dict]:
     results = model.predict(
-        source=image_bgr,
+        source=image,
         imgsz=int(resolved["imgsz"]),
         conf=float(resolved["conf"]),
         iou=float(resolved["iou"]),
@@ -141,40 +147,75 @@ def detect_defects(image_bgr: np.ndarray, params: dict | None = None) -> dict:
         device=resolved.get("device") if resolved.get("device") not in (None, "", "auto") else None,
         verbose=False,
     )
-    elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+    if not results or results[0].boxes is None:
+        return []
+    height, width = image.shape[:2]
+    names = results[0].names or {}
+    objects = []
+    for box in results[0].boxes:
+        x1, y1, x2, y2 = (round(v) for v in box.xyxy[0].tolist())
+        x1, x2 = max(0, min(width, x1)), max(0, min(width, x2))
+        y1, y2 = max(0, min(height, y1)), max(0, min(height, y2))
+        w, h = x2 - x1, y2 - y1
+        if w <= 0 or h <= 0:
+            continue
+        cls_id = int(box.cls[0].item()) if box.cls is not None else -1
+        name = str(names.get(cls_id, cls_id))
+        objects.append({
+            "class": name,
+            "label": CLASS_LABELS_ZH.get(name, name),
+            "confidence": float(box.conf[0].item()) if box.conf is not None else 0.0,
+            "bbox": [x1 + offset_x, y1 + offset_y, w, h],
+            "area": float(w * h),
+        })
+    return objects
 
-    objects: list[dict] = []
-    class_counts: dict[str, int] = {}
-    if results:
-        boxes = results[0].boxes
-        names = results[0].names or {}
-        if boxes is not None and len(boxes):
-            for index, box in enumerate(boxes):
-                x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
-                cls_id = int(box.cls[0].item()) if box.cls is not None else -1
-                name = str(names.get(cls_id, cls_id))
-                conf = float(box.conf[0].item()) if box.conf is not None else 0.0
-                x, y = int(round(x1)), int(round(y1))
-                w, h = max(1, int(round(x2 - x1))), max(1, int(round(y2 - y1)))
-                objects.append({
-                    "index": index + 1,
-                    "class": name,
-                    "label": CLASS_LABELS_ZH.get(name, name),
-                    "confidence": round(conf, 4),
-                    "bbox": [x, y, w, h],
-                    "area": float(w * h),
-                })
-                class_counts[name] = class_counts.get(name, 0) + 1
 
+def _merge_regions(objects: list[dict], iou: float) -> list[dict]:
+    by_class: dict[str, list[dict]] = {}
+    for item in objects:
+        by_class.setdefault(item["class"], []).append(item)
+    merged = []
+    for items in by_class.values():
+        kept = cv2.dnn.NMSBoxes(
+            [item["bbox"] for item in items],
+            [item["confidence"] for item in items],
+            0.0, iou,
+        )
+        merged.extend(items[index] for index in np.asarray(kept, dtype=int).ravel())
+    return merged
+
+
+def detect_defects(image_bgr: np.ndarray, params: dict | None = None) -> dict:
+    """整图推理，可选重叠分块，统一返回原图坐标。"""
+    resolved = _merged(params)
+    model = _get_model(resolved)
+    height, width = image_bgr.shape[:2]
+    started = time.perf_counter()
+    objects = _predict_region(model, image_bgr, resolved, 0, 0)
+    tiles = 0
+    if resolved["tiled"] and max(height, width) > 2 * resolved["imgsz"]:
+        # Refine large images while bounding additional work to at most 16 regions.
+        tile_size = max(resolved["imgsz"], (max(height, width) + 2) // 3)
+        tile_params = {**resolved, "conf": max(resolved["conf"], resolved["tile_conf"])}
+        for y in _tile_origins(height, tile_size):
+            for x in _tile_origins(width, tile_size):
+                tile = image_bgr[y:y + tile_size, x:x + tile_size]
+                objects.extend(_predict_region(model, tile, tile_params, x, y))
+                tiles += 1
+        objects = _merge_regions(objects, resolved["iou"])
     objects.sort(key=lambda item: item["confidence"], reverse=True)
+    objects = objects[:resolved["max_det"]]
     for index, item in enumerate(objects, start=1):
         item["index"] = index
+        item["confidence"] = round(item["confidence"], 4)
 
     return {
         "objects": objects,
         "count": len(objects),
-        "class_counts": class_counts,
-        "elapsed_ms": elapsed_ms,
+        "class_counts": dict(Counter(item["class"] for item in objects)),
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
+        "tile_count": tiles,
         "params": resolved,
         "width": width,
         "height": height,

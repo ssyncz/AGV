@@ -18,7 +18,7 @@ const toast = ref(null)
 const sidebarCollapsed = ref(false)
 let pollTimer = null
 let toastTimer = null
-const liveRoutes = new Set(['dispatch', 'tasks', 'map', 'twin', 'agvs'])
+const liveRoutes = new Set(['workbench', 'dispatch', 'tasks', 'map', 'twin', 'agvs'])
 
 try {
   sidebarCollapsed.value = window.localStorage.getItem('agv-sidebar-collapsed') === '1'
@@ -69,7 +69,7 @@ const navigation = [
     tabs: [
       { path: '/dispatch', label: 'AGV 调度' },
       { path: '/tasks', label: '运输任务' },
-      { path: '/map', label: '地图监控' },
+      { path: '/map', label: '三维地图' },
       { path: '/twin', label: '三维孪生' },
       { path: '/agvs', label: 'AGV 管理' },
     ],
@@ -153,7 +153,7 @@ function toggleSidebar() {
 const sharedProps = computed(() => {
   if (route.name === 'workbench') return { tasks: tasks.value, loading: loading.value }
   if (route.name === 'dispatch') return { tasks: tasks.value, agvs: agvs.value, nodes: mapData.value.nodes || [], online: online.value }
-  if (route.name === 'map') return { mapData: mapData.value }
+  if (route.name === 'map') return { mapData: mapData.value, tasks: tasks.value }
   if (route.name === 'tasks') return { tasks: tasks.value, nodes: mapData.value.nodes || [] }
   if (route.name === 'agvs') return { agvs: agvs.value }
   return {}
@@ -244,6 +244,9 @@ onUnmounted(() => {
 
     <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
       <aside class="sidebar">
+        <div class="sidebar-drift" aria-hidden="true">
+          <i v-for="leaf in 4" :key="leaf"></i>
+        </div>
         <div class="brand">
           <img class="brand-logo" src="/dao-jian-logo.png" alt="" />
           <div class="brand-copy">

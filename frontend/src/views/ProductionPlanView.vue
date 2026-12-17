@@ -69,7 +69,7 @@ onMounted(load)
         <table>
           <thead><tr><th>计划</th><th>计划期</th><th>预测订单</th><th>任务进度</th><th>执行工单</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
           <tbody>
-            <tr v-for="plan in plans" :key="plan.id">
+            <tr v-for="plan in plans" :key="plan.id" class="status-row" :class="`badge-${plan.status}`">
               <td><div class="cell-main mono">{{ plan.plan_no }}</div><div class="cell-sub">{{ plan.name }}</div></td>
               <td>{{ plan.planning_start }} → {{ plan.planning_end }}</td>
               <td>{{ Math.round(plan.forecast_order_total) }}</td>

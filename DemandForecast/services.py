@@ -302,25 +302,34 @@ def _holt_winters_forecast(
     return np.asarray(forecast, dtype=float)
 
 
-def _lightgbm_vector(history: np.ndarray, when: pd.Timestamp) -> list[float]:
-    """单个时间点的特征向量（训练与推理共用，保证口径一致）。
-
-    特征：星期/月份/年内第几天/是否周末 + 周与年周期的正弦余弦（不含线性趋势，
-    避免树模型把“序号”当趋势外推）+ 多阶滞后 + 排除当天的滚动统计。
-    """
+def _lightgbm_vector(
+    history: np.ndarray, when: pd.Timestamp, frequency: str = "D", seasonal_period: int = 7,
+) -> list[float]:
+    """训练和递推共用。所有滞后与滚动窗口只读取当前期之前的数据。"""
     hist = np.asarray(history, dtype=float)
     n = len(hist)
     dow = int(when.dayofweek)
     doy = int(when.dayofyear)
-    feats = [dow, int(when.month), doy, int(dow >= 5)]
-    for k in (1, 2, 3):
-        feats += [float(np.sin(2 * np.pi * k * dow / 7)), float(np.cos(2 * np.pi * k * dow / 7))]
-    for k in (1, 2, 3, 4, 5, 6):
-        feats += [float(np.sin(2 * np.pi * k * doy / 365.25)),
-                  float(np.cos(2 * np.pi * k * doy / 365.25))]
-    for lag in (1, 2, 3, 7, 14, 21, 28, 364):
-        feats.append(float(hist[n - lag]) if n >= lag else float(np.mean(hist)))
-    for w in (7, 28):
+    if frequency == "D":
+        feats = [dow, int(when.month), doy, int(dow >= 5)]
+        phases = [(dow / 7, 3), (doy / 365.25, 6)]
+        lags = (1, 2, 3, 7, 14, 21, 28, 364)
+        windows = (7, 28)
+    else:
+        phase_by_frequency = {"W": doy / 365.25, "MS": (when.month - 1) / 12, "QS": (when.quarter - 1) / 4}
+        year_lag = {"W": 52, "MS": 12, "QS": 4}[frequency]
+        feats = []
+        phases = [(phase_by_frequency[frequency], 1)]
+        lags = sorted({1, 2, 3, seasonal_period, 2 * seasonal_period, year_lag})
+        windows = (min(4, seasonal_period), seasonal_period)
+    for phase, harmonics in phases:
+        for k in range(1, harmonics + 1):
+            angle = 2 * np.pi * k * phase
+            feats.extend((float(np.sin(angle)), float(np.cos(angle))))
+    mean = float(hist.mean())
+    for lag in lags:
+        feats.append(float(hist[n - lag]) if n >= lag else mean)
+    for w in dict.fromkeys(windows):
         seg = hist[max(0, n - w):n]
         feats += [float(seg.mean()), float(seg.std()), float(seg.min()), float(seg.max())]
     return feats
@@ -332,19 +341,24 @@ def _lightgbm_forecast(
     dates=None,
     params: dict | None = None,
     future_dates=None,
+    seasonal_period: int | None = None,
 ) -> np.ndarray:
-    """LightGBM 递推多步预测（每预测一天把预测值并入历史）。"""
+    """LightGBM 递推多步预测，每预测一期就将预测值并入历史。"""
     import lightgbm as lgb
 
     values = np.asarray(values, dtype=float)
     if dates is None:
         dates = pd.date_range("2000-01-01", periods=len(values), freq="D")
     dates = pd.DatetimeIndex(dates)
+    frequency, inferred_period, _ = _infer_frequency(pd.DataFrame({"date": dates}))
+    period = seasonal_period or inferred_period
     start = min(365, max(0, len(values) // 3))
     if len(values) - start < 60:
         raise ValueError("LightGBM 可用训练样本不足 60 条")
 
-    X = np.asarray([_lightgbm_vector(values[:i], dates[i]) for i in range(start, len(values))], float)
+    X = np.asarray([
+        _lightgbm_vector(values[:i], dates[i], frequency, period) for i in range(start, len(values))
+    ], float)
     y = values[start:]
     model_params = {
         "n_estimators": 700,
@@ -365,13 +379,12 @@ def _lightgbm_forecast(
     model.fit(X, y)
 
     if future_dates is None:
-        step_days = float(pd.Series(dates).diff().dt.days.dropna().median() or 1)
-        step_days = max(1, int(round(step_days)))
+        date_freq = pd.infer_freq(dates) or ("7D" if frequency == "W" else frequency)
         future_dates = pd.date_range(
-            dates[-1],
-            periods=horizon + 1,
-            freq=pd.Timedelta(days=step_days),
-        )[1:]
+            dates[-1] + pd.tseries.frequencies.to_offset(date_freq),
+            periods=horizon,
+            freq=date_freq,
+        )
     else:
         future_dates = pd.DatetimeIndex(future_dates)
         if len(future_dates) < horizon:
@@ -381,7 +394,7 @@ def _lightgbm_forecast(
     history = list(values)
     preds = []
     for fd in future_dates:
-        feat = np.asarray([_lightgbm_vector(np.asarray(history, float), fd)], float)
+        feat = np.asarray([_lightgbm_vector(np.asarray(history, float), fd, frequency, period)], float)
         v = max(float(model.predict(feat)[0]), 0.0)
         preds.append(v)
         history.append(v)
@@ -502,6 +515,7 @@ def _fit_forecast(
             dates,
             params,
             future_dates=future_dates,
+            seasonal_period=seasonal_period,
         )
     raise DemandForecastError(f"未知预测模型：{model_name}")
 
@@ -511,6 +525,7 @@ def _metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
     mae = float(np.mean(np.abs(error)))
     rmse = float(sqrt(np.mean(error**2)))
     nonzero = actual != 0
+    absolute_demand = float(np.abs(actual).sum())
     mape = (
         float(np.mean(np.abs(error[nonzero] / actual[nonzero])) * 100.0)
         if np.any(nonzero)
@@ -520,6 +535,8 @@ def _metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
         "mae": round(mae, 4),
         "rmse": round(rmse, 4),
         "mape": round(mape, 4),
+        "wape": round(float(np.abs(error).sum()) * 100.0 / absolute_demand, 4) if absolute_demand else None,
+        "mean_bias": round(float(-np.mean(error)), 4),
     }
 
 
@@ -708,7 +725,7 @@ def forecast_demand(
     validation_horizon = min(horizon, (len(values) - MIN_TRAIN_POINTS) // (2 * BACKTEST_FOLDS))
     first_train_count = len(values) - 2 * BACKTEST_FOLDS * validation_horizon
     frequency, seasonal_period, ma_window = _infer_frequency(frame.iloc[:first_train_count])
-    date_freq = "7D" if frequency == "W" else frequency
+    date_freq = pd.infer_freq(dates) or ("7D" if frequency == "W" else frequency)
     next_date = dates[-1] + pd.tseries.frequencies.to_offset(date_freq)
     future_dates = pd.date_range(start=next_date, periods=horizon, freq=date_freq)
 

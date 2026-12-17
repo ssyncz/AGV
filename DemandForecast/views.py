@@ -147,7 +147,7 @@ class ForecastPredictView(APIView):
             else:
                 # Include the dataset contents so replacing a CSV invalidates the result.
                 cache_input = json.dumps([series_name, history, horizon, model])
-                cache_key = "forecast:v2:" + sha256(cache_input.encode("utf-8")).hexdigest()
+                cache_key = "forecast:v3:" + sha256(cache_input.encode("utf-8")).hexdigest()
                 result = cache.get(cache_key)
                 if result is None:
                     result = forecast_demand(history, horizon=horizon, model=model)

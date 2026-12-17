@@ -1,8 +1,10 @@
 <script setup>
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import ToolModel from '../components/ToolModel.vue'
+import ToolChangeTimeline from '../components/ToolChangeTimeline.vue'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
 import WuxiaIcon from '../components/WuxiaIcon.vue'
 
@@ -24,6 +26,8 @@ const demo = {
 }
 
 const mode = ref('demo')
+const route = useRoute()
+const linkedNumber = computed(() => String(route.query.task || ''))
 const local = ref({ tools: [], changes: [], tasks: [] })
 const loading = ref(false)
 const error = ref('')
@@ -39,11 +43,30 @@ const tools = computed(() => {
     [tool.code, tool.name, tool.equipment_code].some((value) => value?.toLowerCase().includes(term)),
   )
 })
-const selected = computed(() => tools.value.find((tool) => tool.id === selectedId.value) || tools.value[0])
+const linkedChange = computed(() => mode.value === 'local' && linkedNumber.value
+  ? local.value.changes.find(change => [change.change_task_no, change.return_task_no].includes(linkedNumber.value))
+  : null)
+const selected = computed(() => {
+  const change = linkedChange.value
+  const linkedTool = change?.return_task_no === linkedNumber.value ? change?.old_tool : change?.new_tool
+  const active = tools.value.find(tool => tool.id === (selectedId.value ?? linkedTool))
+  if (mode.value === 'local' && linkedNumber.value && !selectedId.value) return active
+  return active || tools.value[0]
+})
 const changes = computed(() => data.value.changes.filter((change) =>
   change.old_tool === selected.value?.id || change.new_tool === selected.value?.id,
 ))
 const tasksByNumber = computed(() => new Map(data.value.tasks.map((task) => [task.task_no, task])))
+const currentChange = computed(() => changes.value.find(change => change === linkedChange.value)
+  || changes.value.find(change => change.status === 'pending') || changes.value[0])
+const oldTool = computed(() => currentChange.value
+  ? data.value.tools.find(tool => tool.id === currentChange.value.old_tool) : selected.value)
+const delivery = computed(() => tasksByNumber.value.get(currentChange.value?.change_task_no))
+const recovery = computed(() => tasksByNumber.value.get(currentChange.value?.return_task_no))
+const currentShipments = computed(() => [
+  { number: currentChange.value?.change_task_no, label: '新刀配送', task: delivery.value },
+  { number: currentChange.value?.return_task_no, label: '旧刀回收', task: recovery.value },
+].filter(job => job.number))
 const shipments = computed(() => {
   const jobs = []
   for (const change of changes.value) {
@@ -56,7 +79,6 @@ const shipments = computed(() => {
   }
   return jobs
 })
-const featuredShipment = computed(() => shipments.value.find((job) => job.label === '旧刀回收') || shipments.value[0])
 const machine = computed(() => selected.value?.equipment_code || changes.value.find((change) => change.equipment_code)?.equipment_code)
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
@@ -70,7 +92,7 @@ const toolStatus = (tool) => tool.status === 'in_use' && !tool.equipment_code ? 
 const events = computed(() => {
   const tool = selected.value
   if (!tool) return []
-  const entries = [{ key: 'created', at: tool.created_at, label: '刀具建档', detail: tool.code, tone: 'muted' }]
+  const entries = [{ key: 'created', at: tool.created_at, label: '刀具建档', tone: 'muted' }]
   if (tool.alarm_at) {
     entries.push({ key: 'alarm', at: tool.alarm_at, label: '磨损预警', detail: `换刀阈值 ${percent(tool.threshold)}%`, tone: 'warning' })
   }
@@ -95,7 +117,7 @@ const events = computed(() => {
       entries.push({
         key: job.number, at, label: `${job.label} · ${task.status_display}`,
         detail: [task.assigned_agv_detail?.code, job.number].filter(Boolean).join(' · '),
-        tone: 'blue', transport: true,
+        tone: 'blue', transport: true, taskId: task.id,
       })
     }
   }
@@ -111,7 +133,7 @@ async function loadLocal() {
   try {
     local.value = await api.toolArchive()
   } catch {
-    error.value = '读取本地刀具档案失败，请重试。'
+    error.value = '读取档案失败，请刷新重试。'
   } finally {
     loading.value = false
   }
@@ -126,6 +148,13 @@ function switchMode(next) {
   transportOnly.value = false
   if (next === 'local') loadLocal()
 }
+
+watch(linkedNumber, number => {
+  if (!number) return
+  selectedId.value = null
+  if (mode.value === 'local') loadLocal()
+  else switchMode('local')
+}, { immediate: true })
 </script>
 
 <template>
@@ -142,6 +171,9 @@ function switchMode(next) {
       </div>
 
       <div v-if="mode === 'local' && error" role="alert" class="notice">{{ error }}</div>
+      <div v-else-if="mode === 'local' && linkedNumber && !loading && !selectedId && (!linkedChange || !selected)" role="status" class="notice">
+        {{ linkedChange ? '这次换刀关联的刀具不可用' : '未找到这次换刀记录' }}，可从清单选择刀具。
+      </div>
       <div class="archive-layout">
         <aside class="archive-card inventory" aria-labelledby="inventory-title">
           <div class="panel-heading">
@@ -163,22 +195,22 @@ function switchMode(next) {
               <span class="tool-item-copy"><strong>{{ tool.code }}</strong><small>{{ tool.name || '未命名刀具' }}</small></span>
               <span class="tool-item-meta"><StatusBadge :status="toolStatus(tool)" :label="statusLabel(tool)" /><small>{{ percent(tool.wear_ratio) }}%</small></span>
             </button>
-            <InkEmptyState v-if="!tools.length" image="inspection" :title="loading ? '正在读取刀具…' : error || '没有符合条件的刀具'" compact />
+            <InkEmptyState v-if="!tools.length && !error" image="inspection" :title="loading ? '读取中…' : '未找到刀具'" compact />
           </nav>
         </aside>
 
         <div v-if="selected" class="archive-detail" aria-live="polite">
           <section class="archive-card summary" aria-labelledby="selected-title">
-            <div class="tool-blueprint" aria-hidden="true"><div class="insert-body"><i></i></div></div>
-            <div class="summary-copy">
+            <ToolModel class="summary-model" :name="selected.name" />
+            <div class="summary-title">
               <h2 id="selected-title">{{ selected.code }} <StatusBadge :status="toolStatus(selected)" :label="statusLabel(selected)" /></h2>
               <p>{{ selected.name || '未命名刀具' }}</p>
-              <dl class="readings">
-                <div><dt>{{ selected.equipment_code ? '当前机床' : '记录机床' }}</dt><dd>{{ machine || '暂无' }}</dd></div>
-                <div><dt>累计切削</dt><dd>{{ Math.round(selected.used_minutes) }}<small> / {{ Math.round(selected.life_minutes) }} min</small></dd></div>
-                <div><dt>剩余寿命</dt><dd>{{ Math.round(selected.remaining_minutes) }} <small>min</small></dd></div>
-              </dl>
             </div>
+            <dl class="readings">
+              <div><dt>{{ selected.equipment_code ? '当前机床' : '上次装夹' }}</dt><dd>{{ machine || '暂无' }}</dd></div>
+              <div><dt>累计切削</dt><dd>{{ Math.round(selected.used_minutes) }}<small> / {{ Math.round(selected.life_minutes) }} min</small></dd></div>
+              <div><dt>剩余寿命</dt><dd>{{ Math.round(selected.remaining_minutes) }} <small>min</small></dd></div>
+            </dl>
             <div class="wear">
               <div class="wear-heading">
                 <h3>磨损率 <strong :class="{ 'wear-warning': overThreshold(selected) }">{{ percent(selected.wear_ratio) }}%</strong></h3>
@@ -192,10 +224,13 @@ function switchMode(next) {
             </div>
           </section>
 
+          <ToolChangeTimeline v-if="currentChange || selected.alarm_at || selected.wear_alert || selected.status === 'pending_change'"
+                              :change="currentChange" :old-tool="oldTool" :delivery="delivery" :recovery="recovery" />
+
           <div class="history-layout">
             <section class="archive-card history" aria-labelledby="history-title">
               <div class="panel-heading">
-                <h2 id="history-title">履历时间线</h2>
+                <h2 id="history-title">刀具履历</h2>
                 <div class="segments" role="group" aria-label="履历类型">
                   <button type="button" :aria-pressed="!transportOnly" @click="transportOnly = false">全部</button>
                   <button type="button" :aria-pressed="transportOnly" @click="transportOnly = true">仅运输</button>
@@ -205,32 +240,36 @@ function switchMode(next) {
                 <li v-for="event in events" :key="event.key">
                   <time :datetime="event.at"><small>{{ dateFormat.format(new Date(event.at)) }}</small>{{ timeFormat.format(new Date(event.at)) }}</time>
                   <i :class="event.tone" aria-hidden="true"></i>
-                  <div><strong>{{ event.label }}</strong><p v-if="event.detail">{{ event.detail }}</p></div>
+                  <div>
+                    <RouterLink v-if="mode === 'local' && event.taskId" class="back-link" :to="{ path: '/tasks', query: { task: event.taskId } }">{{ event.label }} ↗</RouterLink>
+                    <strong v-else>{{ event.label }}</strong>
+                    <p v-if="event.detail">{{ event.detail }}</p>
+                  </div>
                 </li>
               </ol>
-              <InkEmptyState v-else :image="transportOnly ? 'dispatch' : 'orders'" :title="transportOnly ? '暂无运输记录' : '暂无履历记录'" compact />
+              <InkEmptyState v-else :image="transportOnly ? 'dispatch' : 'orders'" :title="transportOnly ? '暂无运输记录' : '暂无履历'" compact />
             </section>
 
             <section class="archive-card transport" aria-labelledby="transport-title">
               <div class="panel-heading"><h2 id="transport-title">AGV 运输</h2></div>
-              <div v-if="featuredShipment" class="transport-body">
-                <div class="transport-heading">
-                  <div><span>{{ featuredShipment.label }}</span><strong>{{ featuredShipment.task?.assigned_agv_detail?.code || '待分配' }}</strong></div>
-                  <StatusBadge v-if="featuredShipment.task" :status="featuredShipment.task.status || (featuredShipment.task.completed_at ? 'completed' : 'assigned')" :label="featuredShipment.task.status_display" />
+              <template v-if="currentShipments.length">
+                <div v-for="job in currentShipments" :key="job.number" class="transport-body">
+                  <div class="transport-heading">
+                    <div><span>{{ job.label }}</span><strong>{{ job.task?.assigned_agv_detail?.code || '待分配' }}</strong></div>
+                    <StatusBadge v-if="job.task" :status="job.task.status || (job.task.completed_at ? 'completed' : 'assigned')" :label="job.task.status_display" />
+                  </div>
+                  <dl v-if="job.task" class="transport-route">
+                    <div><dt>起点</dt><dd>{{ job.task.pickup_node_detail?.name || '暂无' }}</dd></div>
+                    <div><dt>终点</dt><dd>{{ job.task.dropoff_node_detail?.name || '暂无' }}</dd></div>
+                  </dl>
+                  <p class="shipment-number">{{ job.number }}</p>
+                  <RouterLink v-if="mode === 'local' && job.task?.id" class="back-link" :to="{ path: '/tasks', query: { task: job.task.id } }">{{ job.label }}详情 ↗</RouterLink>
                 </div>
-                <dl v-if="featuredShipment.task" class="transport-route">
-                  <div><dt>起点</dt><dd>{{ featuredShipment.task.pickup_node_detail?.name || '暂无' }}</dd></div>
-                  <div><dt>终点</dt><dd>{{ featuredShipment.task.dropoff_node_detail?.name || '暂无' }}</dd></div>
-                </dl>
-                <InkEmptyState v-else image="dispatch" title="暂无该任务的运输明细" compact />
-                <p class="shipment-number">{{ featuredShipment.number }}</p>
-                <RouterLink v-if="mode === 'local'" class="back-link" to="/tasks">查看运输任务 ↗</RouterLink>
-              </div>
-              <InkEmptyState v-else image="dispatch" title="这把刀具暂无运输任务" compact />
+              </template>
+              <InkEmptyState v-else image="dispatch" title="暂无运输任务" compact />
             </section>
           </div>
         </div>
-        <InkEmptyState v-else class="archive-card" image="inspection" :title="loading ? '正在读取档案…' : '选择一把刀具查看档案'" />
       </div>
     </div>
   </section>
@@ -266,29 +305,24 @@ function switchMode(next) {
 .tool-item-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-item-meta .badge { width: max-content; }
 .archive-detail { display: grid; gap: 17px; min-width: 0; }
-.summary { isolation: isolate; position: relative; overflow: hidden; padding: 25px 25px 18px; background: linear-gradient(113deg, var(--glass), var(--ink-toned)); }
-.summary-copy { position: relative; }
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, min(35%, 248px));
+  column-gap: 12px;
+  align-items: center;
+  overflow: hidden;
+  padding: 25px 25px 18px;
+  background: linear-gradient(113deg, var(--glass), var(--ink-toned));
+}
+.summary-title { grid-area: 1 / 1; min-width: 0; }
+.summary-model { grid-area: 1 / 2 / 3; justify-self: end; }
 .summary h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font: 700 clamp(34px, 5vw, 56px)/1 Consolas, monospace; letter-spacing: -.05em; }
-.summary p { margin-top: 6px; color: var(--text-soft); font-size: 16px; }
-.readings { display: flex; flex-wrap: wrap; gap: 10px 32px; padding-top: 24px; }
+.summary p { margin-top: 6px; color: var(--text-soft); font-size: 16px; overflow-wrap: anywhere; }
+.readings { grid-area: 2 / 1; display: flex; flex-wrap: wrap; gap: 10px 28px; padding-top: 16px; }
 .readings dt { color: var(--muted); font-size: 12px; }
 .readings dd { margin-top: 2px; font: 600 20px/1.4 Consolas, "Segoe UI", monospace; }
 .readings dd small { color: var(--muted); font-size: 12px; }
-.tool-blueprint {
-  display: grid; place-items: center; position: absolute; z-index: -1; right: 7%; top: 6px; width: 210px; height: 170px;
-  background-image: linear-gradient(var(--hairline) 1px, transparent 1px), linear-gradient(90deg, var(--hairline) 1px, transparent 1px);
-  background-size: 14px 14px;
-  mask-image: radial-gradient(ellipse, black 55%, transparent 78%);
-}
-.tool-blueprint::before { content: ""; position: absolute; width: 142px; height: 142px; border: 1px dashed var(--line-strong); border-radius: 50%; }
-.insert-body {
-  display: grid; place-items: center; width: 107px; height: 122px; transform: rotate(22deg);
-  clip-path: polygon(48% 0, 55% 3%, 98% 47%, 100% 54%, 57% 98%, 49% 100%, 3% 55%, 0 49%, 45% 3%);
-  background: linear-gradient(145deg, #e1ddcb 4%, #99a18e 23%, #51675b 46%, #8fa28c 53%, #24392f 100%);
-}
-.insert-body::before { content: ""; position: absolute; inset: 6px 7px; z-index: -1; background: linear-gradient(150deg, #839787, #30463a 55%, #627566); clip-path: inherit; }
-.insert-body i { width: 30px; height: 30px; border: 4px solid #b7bfad; border-radius: 50%; background: #22332a; box-shadow: 0 0 0 3px #536d5b, inset 0 3px 6px #0008; }
-.wear { position: relative; margin-top: 21px; padding-top: 11px; border-top: 1px solid var(--line); }
+.wear { grid-column: 1 / -1; position: relative; margin-top: 21px; padding-top: 11px; border-top: 1px solid var(--line); }
 .wear-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
 .wear-heading h3, .wear-heading span { color: var(--muted); font-size: 12px; font-weight: 500; }
 .wear-heading strong { margin-left: 8px; color: var(--cyan); font: 700 22px Consolas, monospace; }
@@ -311,6 +345,7 @@ function switchMode(next) {
 .timeline strong { font-weight: 600; }
 .timeline p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .transport-body { padding: 15px 19px 18px; }
+.transport-body + .transport-body { border-top: 1px solid var(--line); }
 .transport-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .transport-heading div { display: grid; gap: 3px; }
 .transport-heading div span, .transport-route dt { color: var(--muted); font-size: 12px; }
@@ -323,7 +358,8 @@ function switchMode(next) {
 .notice { margin-bottom: 13px; padding: 16px 19px; border: 1px solid var(--tint-amber-line); border-radius: 8px; color: var(--amber); }
 @media (max-width: 1020px) {
   .history-layout { grid-template-columns: minmax(0, 1fr); }
-  .tool-blueprint { right: 1%; opacity: .58; }
+  .readings { grid-column: 1 / -1; }
+  .summary-model { grid-row: 1; }
 }
 @media (max-width: 680px) {
   .archive-layout { grid-template-columns: minmax(0, 1fr); }
@@ -331,7 +367,6 @@ function switchMode(next) {
   .inventory-list { max-height: 180px; overflow: auto; }
   .summary { padding: 19px 15px 14px; }
   .summary h2 { font-size: 39px; }
-  .tool-blueprint { opacity: .26; }
   .readings { gap: 10px 19px; }
 }
 </style>

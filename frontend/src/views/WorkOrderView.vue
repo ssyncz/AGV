@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import InkPageSummary from '../components/InkPageSummary.vue'
+import InkMetric from '../components/InkMetric.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import WuxiaIcon from '../components/WuxiaIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -390,12 +391,12 @@ onMounted(async () => {
         <div class="panel-body">
           <div v-if="selectedOrder.block_reason" class="notice warning mb-16"><strong>当前阻塞：</strong>{{ selectedOrder.block_reason }}</div>
           <div class="grid order-metrics">
-            <div><span>工单状态</span><StatusBadge :status="selectedOrder.status" :label="selectedOrder.status_display" /></div>
-            <div><span>质检状态</span><StatusBadge :status="selectedOrder.quality_status" :label="selectedOrder.quality_status_display" /></div>
-            <div><span>运输进度</span><strong>{{ selectedOrder.completed_task_count || 0 }}/{{ selectedOrder.task_count || 0 }}</strong></div>
-            <div><span>开放告警</span><strong>{{ selectedOrder.open_alert_count || 0 }}</strong></div>
-            <div><span>计划开始</span><strong>{{ selectedOrder.planned_start || '--' }}</strong></div>
-            <div><span>要求完成</span><strong>{{ formatTime(selectedOrder.due_at) }}</strong></div>
+            <InkMetric label="工单状态" icon="scroll" tone="indigo"><StatusBadge :status="selectedOrder.status" :label="selectedOrder.status_display" /></InkMetric>
+            <InkMetric label="质检状态" icon="lens" tone="violet"><StatusBadge :status="selectedOrder.quality_status" :label="selectedOrder.quality_status_display" /></InkMetric>
+            <InkMetric label="运输进度" icon="cart" tone="jade"><strong>{{ selectedOrder.completed_task_count || 0 }}/{{ selectedOrder.task_count || 0 }}</strong></InkMetric>
+            <InkMetric label="开放告警" icon="bell" :tone="selectedOrder.open_alert_count ? 'gold' : 'indigo'"><strong>{{ selectedOrder.open_alert_count || 0 }}</strong></InkMetric>
+            <InkMetric label="计划开始" icon="calendar" tone="green"><strong>{{ selectedOrder.planned_start || '--' }}</strong></InkMetric>
+            <InkMetric label="要求完成" icon="compass" tone="indigo"><strong>{{ formatTime(selectedOrder.due_at) }}</strong></InkMetric>
           </div>
 
           <section v-if="timeline?.operation_steps?.length" class="operation-board mt-16">
@@ -546,10 +547,8 @@ onMounted(async () => {
 .quality-pending { color: var(--warn-fg); background: var(--tint-amber); border-color: var(--tint-amber-line); }
 .quality-waived { color: var(--violet-fg); background: var(--tint-purple); border-color: var(--tint-purple-line); }
 .order-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.order-metrics > div { padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); display: grid; gap: 4px; }
-.order-metrics span { color: var(--muted); font-size: var(--type-meta); }
 .order-metrics strong { color: var(--text); font-size: var(--type-label); }
-    .order-metrics .badge { justify-self: start; }
+.order-metrics .badge { justify-self: start; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .subpanel { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }
 .subpanel-title { font-size: var(--type-label); font-weight: 650; color: var(--text); }

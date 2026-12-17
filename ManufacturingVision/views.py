@@ -283,10 +283,14 @@ class DefectDetectView(APIView):
         annotated = services_detector.annotate_defects(image, analysis)
         analysis["result"] = analysis["objects"][0]["class"] if analysis["objects"] else "normal"
         analysis["algorithm"] = "yolo"
+        analysis["record_metrics"] = {"tile_count": analysis.get("tile_count", 0)}
         try:
             quality_result = _resolve_quality_result(
                 request,
-                fallback=("fail" if analysis["objects"] else "pass") if work_order else "not_assessed",
+                fallback=(
+                    "fail" if work_order and analysis["objects"] and not analysis.get("tile_count")
+                    else "not_assessed"
+                ),
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -308,6 +312,7 @@ class DefectDetectView(APIView):
             "class_counts": analysis["class_counts"],
             "class_labels": services_detector.CLASS_LABELS_ZH,
             "result": analysis["result"],
+            "tile_count": analysis.get("tile_count", 0),
             "model": analysis["model"],
             "image_url": record.result_image.url,
             "input_image_url": record.input_image.url,

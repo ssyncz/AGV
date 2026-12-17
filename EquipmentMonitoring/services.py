@@ -9,7 +9,10 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, classification_report, f1_score
+from sklearn.metrics import (
+    accuracy_score, average_precision_score, classification_report, f1_score,
+    precision_recall_curve, roc_auc_score,
+)
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -107,52 +110,44 @@ def augment_features(frame: pd.DataFrame, source: str = "synthetic") -> pd.DataF
     return augmented.fillna({feature: 0.0 for feature in ENGINEERED_FEATURES})
 
 
-def _tune_alert_threshold(model, label_encoder, features, target) -> dict:
-    """在验证集上搜索异常分（1 - P(normal)）的最优阈值。
+def _abnormal_scores(model, label_encoder, features) -> np.ndarray:
+    classes = list(model.named_steps["classifier"].classes_)
+    normal_index = classes.index(label_encoder.transform(["normal"])[0])
+    return 1.0 - model.predict_proba(features)[:, normal_index]
 
-    原来判定只用 argmax，等于把异常阈值写死成 0.5；在 3.39% 异常率下这个点离最优
-    很远（实测 F1 0.486 → 0.548）。这里把阈值变成从验证集**算出来的数**，而不是
-    一个拍脑袋的常数。任何异常都退化为 0.5，不影响主流程。
-    """
-    from sklearn.metrics import average_precision_score, roc_auc_score
 
-    try:
-        classes = [int(code) for code in model.named_steps["classifier"].classes_]
-        normal_index = classes.index(int(label_encoder.transform(["normal"])[0]))
-        abnormal_score = 1.0 - model.predict_proba(features)[:, normal_index]
-        is_abnormal = (np.asarray(target) != "normal").astype(int)
+def _calibrate_alert_threshold(scores: np.ndarray, is_abnormal: np.ndarray) -> float:
+    precision, recall, thresholds = precision_recall_curve(is_abnormal, scores)
+    denominator = precision[:-1] + recall[:-1]
+    f1 = np.divide(
+        2 * precision[:-1] * recall[:-1], denominator,
+        out=np.zeros_like(denominator), where=denominator > 0,
+    )
+    # Thresholds are sorted. For equal F1 choose the more sensitive threshold.
+    return float(thresholds[np.argmax(f1)])
 
-        best_f1, best_threshold = -1.0, 0.5
-        for step in range(20, 981):  # 0.020 ~ 0.980，步长 0.001
-            threshold = step / 1000.0
-            score = f1_score(
-                is_abnormal,
-                (abnormal_score >= threshold).astype(int),
-                zero_division=0,
-            )
-            if score > best_f1:
-                best_f1, best_threshold = float(score), threshold
 
-        return {
-            "threshold": round(best_threshold, 3),
-            "f1": round(best_f1, 4),
-            "f1_at_0.5": round(
-                float(
-                    f1_score(
-                        is_abnormal,
-                        (abnormal_score >= 0.5).astype(int),
-                        zero_division=0,
-                    )
-                ),
-                4,
-            ),
-            "auroc": round(float(roc_auc_score(is_abnormal, abnormal_score)), 4),
-            "pr_auc": round(float(average_precision_score(is_abnormal, abnormal_score)), 4),
-            "abnormal_rate": round(float(is_abnormal.mean()), 4),
-            "source": "验证集 F1 最优（get_model_bundle 内计算）",
-        }
-    except Exception:  # noqa: BLE001 - 阈值优化失败不能影响模型训练
-        return {"threshold": 0.5, "source": "回退默认 0.5"}
+def _alert_metrics(model, label_encoder, test_features, test_target, calibration) -> dict:
+    threshold, source = 0.5, "默认 0.5（校准样本不足）"
+    if calibration is not None:
+        features, target = calibration
+        abnormal = np.asarray(target) != "normal"
+        if abnormal.any() and not abnormal.all():
+            threshold = _calibrate_alert_threshold(_abnormal_scores(model, label_encoder, features), abnormal)
+            source = "独立校准集 F1 最优"
+
+    abnormal = np.asarray(test_target) != "normal"
+    scores = _abnormal_scores(model, label_encoder, test_features)
+    has_both_classes = abnormal.any() and not abnormal.all()
+    return {
+        "threshold": threshold,
+        "source": source,
+        "f1": round(float(f1_score(abnormal, scores >= threshold, zero_division=0)), 4),
+        "f1_at_0.5": round(float(f1_score(abnormal, scores >= 0.5, zero_division=0)), 4),
+        "auroc": round(float(roc_auc_score(abnormal, scores)), 4) if has_both_classes else None,
+        "pr_auc": round(float(average_precision_score(abnormal, scores)), 4) if has_both_classes else None,
+        "abnormal_rate": round(float(abnormal.mean()), 4),
+    }
 
 
 class EquipmentMonitoringError(ValueError):
@@ -556,6 +551,13 @@ def get_model_bundle(
         random_state=RANDOM_SEED,
         stratify=target,
     )
+    calibration = None
+    if "normal" in train_target.values and train_target.value_counts().min() >= 5:
+        train_features, calibration_features, train_target, calibration_target = train_test_split(
+            train_features, train_target, test_size=0.20,
+            random_state=RANDOM_SEED, stratify=train_target,
+        )
+        calibration = (calibration_features, calibration_target)
 
     model_type = _resolve_model_type(model_type)
     model = Pipeline(
@@ -594,7 +596,10 @@ def get_model_bundle(
         classifier__sample_weight=sample_weight,
     )
     predictions = label_encoder.inverse_transform(model.predict(test_features))
-    alert_metrics = _tune_alert_threshold(model, label_encoder, test_features, test_target)
+    alert_metrics = (
+        _alert_metrics(model, label_encoder, test_features, test_target, calibration)
+        if "normal" in label_encoder.classes_ else {"threshold": 0.5, "source": "训练数据缺少正常类"}
+    )
 
     classifier = model.named_steps["classifier"]
     importances = _classifier_importance(
@@ -643,6 +648,7 @@ def get_model_bundle(
             "feature_engineering": [c for c in feature_columns if c in ENGINEERED_FEATURES],
             "alert": alert_metrics,
             "training_samples": len(train_features),
+            "calibration_samples": len(calibration[0]) if calibration is not None else 0,
             "validation_samples": len(test_features),
             "data_source": source,
             "dataset_rows": int(len(frame)),
@@ -743,7 +749,7 @@ def get_worn_detector(source: str = "ai4i_equipment") -> dict:
     bundle = {
         "model": model,
         "source": source,
-        "features": FEATURE_COLUMNS,
+        "features": feature_names,
         "metrics": {
             "auroc": round(float(roc_auc_score(test_t, prob)), 4),
             "pr_auc": round(float(average_precision_score(test_t, prob)), 4),
@@ -765,18 +771,22 @@ def worn_warning(
     阈值越低召回越高（0.6 → 召回约 0.48；0.1 → 约 0.72；0.05 → 约 0.83）。
     """
     bundle = get_worn_detector(source)
+    features = augment_features(frame, source)
+    missing = [name for name in bundle["features"] if name not in features]
+    if missing:
+        raise EquipmentMonitoringError("磨损检测缺少输入特征：" + "、".join(missing[:5]))
     prob = bundle["model"].predict_proba(
-        augment_features(frame, source)[bundle["features"]]
+        features[bundle["features"]]
     )[:, 1]
     score = float(prob[-1])
     return {
+        "available": True,
         "worn_score": round(score, 4),
         "worn_alert": bool(score >= threshold),
         "worn_threshold": round(float(threshold), 3),
         "worn_score_max": round(float(np.max(prob)), 4),
         "worn_score_mean": round(float(np.mean(prob)), 4),
         "detector_metrics": bundle["metrics"],
-        "note": "worn 仅 0.46%，建议按“高召回预警”使用：阈值 0.1~0.6 可在漏报/误报间取舍",
     }
 
 
@@ -898,7 +908,7 @@ def diagnose_equipment(
             source=inference_source,
         )
     except Exception as exc:  # noqa: BLE001 - 检测头失败不影响主流程
-        warning = {"worn_alert": False, "error": f"{type(exc).__name__}: {exc}"}
+        warning = {"available": False, "worn_alert": False, "error": f"{type(exc).__name__}: {exc}"}
 
     model_state = str(predicted[-1])
     rule_fault = any(alert["level"] == "danger" for alert in activated_alerts)

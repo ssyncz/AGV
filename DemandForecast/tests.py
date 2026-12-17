@@ -7,7 +7,32 @@ from rest_framework.test import APIClient
 
 from .arima import fit_arima
 from .models import DemandForecastRun
-from .services import _evaluate_arima, _evaluate_model, _tune_model, forecast_demand, generate_order_series
+from .services import (
+    _evaluate_arima, _evaluate_model, _lightgbm_vector, _metrics,
+    _tune_model, forecast_demand, generate_order_series,
+)
+
+
+class ForecastFrequencyTests(SimpleTestCase):
+    def test_monthly_features_use_twelve_period_lag(self):
+        history = np.arange(60, dtype=float)
+        date = pd.Timestamp("2026-01-31")
+        monthly = _lightgbm_vector(history, date, "MS", 12)
+        self.assertEqual(monthly[2:7], [59.0, 58.0, 57.0, 48.0, 36.0])
+
+    def test_next_month_uses_same_end_of_month_anchor(self):
+        history = pd.DataFrame({
+            "date": pd.date_range("2021-01-31", periods=48, freq=pd.offsets.MonthEnd()),
+            "order_count": np.arange(48) + 20,
+        })
+        result = forecast_demand(history, horizon=2, model="moving_average")
+        self.assertEqual([row["date"] for row in result["forecast"]], ["2025-01-31", "2025-02-28"])
+
+    def test_wape_counts_forecasts_on_zero_order_periods(self):
+        metrics = _metrics(np.array([0, 10]), np.array([5, 10]))
+        self.assertEqual(metrics["wape"], 50.0)
+        self.assertEqual(metrics["mean_bias"], 2.5)
+        self.assertIsNone(_metrics(np.zeros(2), np.ones(2))["wape"])
 
 
 class ArimaWorkflowTests(SimpleTestCase):

@@ -76,6 +76,7 @@ export const api = {
   edges: () => request('/edges/').then(unwrap),
   agvs: () => request('/agvs/').then(unwrap),
   tasks: () => request('/tasks/').then(unwrap),
+  task: (id) => request(`/tasks/${encodeURIComponent(id)}/`),
   dispatches: () => request('/dispatches/').then(unwrap),
   scheduleRuns: () => request('/schedule-runs/').then(unwrap),
   productionPlans: (query = '') => request(`/production-plans/${query}`).then(unwrap),
@@ -192,6 +193,7 @@ export const api = {
     request(`/equipment/records/${id}/`, { method: 'DELETE' }),
   // 刀具与换刀闭环
   equipmentTools: () => request('/equipment/tools/').then(unwrap),
+  toolChangeHistory: () => readAll('/equipment/tool-changes/'),
   toolArchive: async () => {
     const [tools, changes, deliveries, returns] = await Promise.all([
       readAll('/equipment/tools/'),
