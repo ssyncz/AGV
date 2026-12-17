@@ -447,6 +447,7 @@ onUnmounted(() => resetPlayback())
       <div class="panel-head">
         <div><div class="panel-title">仓库障碍地图与路径规划</div></div>
         <div class="toolbar-right">
+          <RouterLink class="btn btn-sm btn-primary" to="/twin">进入三维孪生</RouterLink>
           <span v-if="selectedRouteGroup" class="tag">{{ selectedRouteGroup.work_order_no }}</span>
           <span v-if="shownRouteDetail" class="tag">调度顺序 #{{ shownRouteDetail.dispatch_order || selectedRouteGroup.routes.indexOf(shownRouteDetail) + 1 }}</span>
           <span class="tag">节点 {{ nodes.length }}</span><span class="tag">道路 {{ edges.length }}</span><span class="tag">障碍 {{ obstacles.length }}</span>
