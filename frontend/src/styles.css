@@ -23,8 +23,15 @@
   --ink-seal: #dc957f;
   --ink-wash: 0.15;
   --ink-shadow: #11161155;
-  --font-ink: "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
-  --font-brush: KaiTi, STKaiti, "Kaiti SC", var(--font-ink);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+    "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei",
+    system-ui, sans-serif;
+  --font-body: var(--font-sans);
+  --font-ink: "STSong", "华文宋体", "Songti SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", serif;
+  --font-kai: "STKaiti", "华文楷体", KaiTi, "Kaiti SC", var(--font-ink);
+  --font-brush: "STXingkai", "华文行楷", "STKaiti", "华文楷体", KaiTi,
+    "Kaiti SC", var(--font-ink);
   --cyan: #a7cbbc;
   --lime: #d6c292;
   --green: #acd1ae;
@@ -450,7 +457,9 @@ html[data-theme="dark"] .sidebar::before {
   border-radius: 9px;
   color: var(--nav-fg);
   text-decoration: none;
+  font-family: var(--font-kai);
   font-size: 13.5px;
+  letter-spacing: 0.025em;
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 .nav-item:hover { color: var(--text); background: var(--nav-hover-bg); }
@@ -1423,11 +1432,8 @@ tr:hover td, tbody tr:hover { background: var(--row-hover); }
 
 /* ---------- 字体分工 ---------- */
 :root {
-  /* 正文：界面用无衬线，保持系统原生观感 */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
-    "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  /* 海报级大标题：Noto Sans SC Black → MiSans → 等线，字形比正文更硬朗 */
-  --font-display: var(--font-ink);
+  /* 海报级主标题用行楷，业务标题用宋体，正文用系统黑体。 */
+  --font-display: var(--font-brush);
   --font-title: var(--font-ink);
   /* 数字：DIN 系，与中文标题拉开性格 */
   --font-num: "Bahnschrift SemiBold", "Bahnschrift", "DIN Next LT Pro Medium", "DIN Next LT Pro",
@@ -1439,13 +1445,14 @@ tr:hover td, tbody tr:hover { background: var(--row-hover); }
   --font-mono: "Cascadia Mono", "SF Mono", "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
-body { font-family: var(--font-sans); }
+body { font-family: var(--font-body); }
 .font-display { font-family: var(--font-display); }
+.font-kai { font-family: var(--font-kai); }
 .font-num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 
-/* 版面标题采用宋体，数据仍用等宽数字。 */
+/* 业务面板采用宋体，页面标题和品牌名用楷体。 */
 .panel-title { font-family: var(--font-title); font-size: var(--type-panel-title); font-weight: 700; letter-spacing: 0.005em; }
-.brand-title { font-family: var(--font-title); font-weight: 700; }
+.brand-title { font-family: var(--font-kai); font-weight: 700; letter-spacing: 0.045em; }
 .empty-title, .subpanel-title, .side-title, .card-title, .operation-title strong, .workorder-mode-card strong {
   font-family: var(--font-title);
 }
@@ -1486,8 +1493,8 @@ body { font-family: var(--font-sans); }
 .page-title {
   margin: 0;
   color: var(--text);
-  font: 700 clamp(24px, 2.5vw, 32px)/1.15 var(--font-ink);
-  letter-spacing: .06em;
+  font: 700 clamp(24px, 2.5vw, 32px)/1.15 var(--font-kai);
+  letter-spacing: .07em;
 }
 .app-shell { position: relative; isolation: isolate; }
 .sidebar, .main-area { position: relative; z-index: 1; }

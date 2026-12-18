@@ -1,5 +1,4 @@
 ﻿<script setup>
-import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -121,6 +120,9 @@ const promos = [
         <button type="button" class="ink-entry" @click="showJourney">
           查看刀具运输 <span aria-hidden="true">↓</span>
         </button>
+        <RouterLink class="ink-entry ink-entry-secondary" to="/presentation">
+          异常闭环演示
+        </RouterLink>
       </div>
     </section>
 
@@ -137,7 +139,7 @@ const promos = [
         <div class="journey-task-heading">
           <div class="journey-task-top">
             <strong class="journey-cargo">{{ task.cargo_name }}</strong>
-            <StatusBadge :status="task.status" :label="task.status_display" />
+            <span class="journey-status">{{ task.status_display }}</span>
           </div>
           <div>
             <label v-if="journeyTasks.length > 1" class="task-picker">
@@ -333,6 +335,8 @@ const promos = [
 }
 .ink-entry:hover { background: #193d30; }
 .ink-entry:focus-visible { outline: 2px solid #244d40; outline-offset: 3px; }
+.ink-entry-secondary { margin-left: 8px; text-decoration: none; background: rgba(255, 250, 238, 0.76); color: #285342; }
+.ink-entry-secondary:hover { background: #fffaf0; color: #1f4436; }
 
 @media (prefers-reduced-motion: no-preference) {
   .ink-art { animation: ink-art-drift 18s ease-in-out infinite alternate; }
@@ -386,7 +390,7 @@ const promos = [
 .journey-head h2, .portal-tools h2 {
   margin: 0;
   color: var(--text);
-  font: 700 clamp(19px, 2.2vw, 25px)/1.2 var(--font-ink);
+  font: 700 clamp(19px, 2.2vw, 25px)/1.2 var(--font-kai);
   letter-spacing: .04em;
 }
 .journey-head h2 { scroll-margin-top: 110px; }
@@ -409,6 +413,10 @@ const promos = [
 .journey-task-heading, .task-picker { display: grid; gap: 5px; min-width: 0; }
 .journey-task-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
 .journey-cargo { font-size: 14px; overflow-wrap: anywhere; }
+.journey-status {
+  padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px;
+  color: var(--task-mark); font-size: 11px; font-weight: 650;
+}
 .journey-id, .task-picker { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .journey-id { font-family: var(--font-mono); }
 .task-picker select {
@@ -513,7 +521,7 @@ const promos = [
   transition: transform 150ms ease, box-shadow 150ms ease, filter 150ms ease;
 }
 .promo:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--line-strong); }
-.promo-title { position: relative; z-index: 1; color: var(--text); font: 700 16px var(--font-ink); }
+.promo-title { position: relative; z-index: 1; color: var(--text); font: 700 16px var(--font-kai); letter-spacing: .035em; }
 .promo-illustrated { min-height: 105px; }
 .promo-art {
   position: absolute; inset: 0 0 0 auto; width: 72%; height: 100%;
