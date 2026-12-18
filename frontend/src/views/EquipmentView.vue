@@ -1,10 +1,12 @@
 <script setup>
+import InkMetric from '../components/InkMetric.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ActionMenu from '../components/ActionMenu.vue'
+import DecisionFlow from '../components/DecisionFlow.vue'
 
 const emit = defineEmits(['notify'])
 const router = useRouter()
@@ -454,10 +456,10 @@ onUnmounted(() => {
 
     <div class="panel-body">
       <div v-if="!diagnosisResultPage" class="grid stats-grid">
-        <div class="mini-stat panel"><span>累计诊断</span><strong>{{ overview.total || 0 }}</strong></div>
-        <div class="mini-stat panel"><span>平均置信度</span><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></div>
-        <div class="mini-stat panel"><span>模型准确率</span><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></div>
-        <div class="mini-stat panel"><span>状态类别</span><strong>3</strong></div>
+        <InkMetric class="mini-stat panel" label="累计诊断" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="平均置信度" icon="lens" tone="violet"><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="模型准确率" icon="dart" tone="jade"><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="状态类别" icon="insert" tone="gold"><strong>3</strong></InkMetric>
       </div>
 
       <!-- 训练数据集对比：ai4i（46 条 worn）vs NASA 铣削（760 条 worn） -->
@@ -571,11 +573,20 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="panel-body">
-            <div v-if="result" class="grid metric-grid">
-              <div class="optimization-metric"><span>综合状态</span><strong :style="{ color: STATE_COLORS[result.predicted_state] }">{{ result.predicted_state_label }}</strong></div>
-              <div class="optimization-metric"><span>样本数量</span><strong>{{ result.sample_count }}</strong></div>
-              <div class="optimization-metric"><span>末样本置信度</span><strong>{{ (result.confidence * 100).toFixed(1) }}%</strong></div>
-              <div class="optimization-metric"><span>规则告警</span><strong>{{ result.rule_alerts.length }}</strong></div>
+            <div v-if="result" class="grid metric-grid diagnosis-metrics">
+              <InkMetric class="optimization-metric status-tile" label="综合状态" :icon="result.predicted_state === 'fault' ? 'dart' : 'blade'" :tone="result.predicted_state === 'fault' ? 'red' : result.predicted_state === 'worn' ? 'gold' : 'jade'" :class="`badge-${result.predicted_state}`"><strong>{{ result.predicted_state_label }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="样本数量" icon="book" tone="indigo"><strong>{{ result.sample_count }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="末样本置信度" icon="lens" tone="violet"><strong>{{ (result.confidence * 100).toFixed(1) }}%</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="规则告警" icon="bell" tone="gold"><strong>{{ result.rule_alerts.length }}</strong></InkMetric>
+            </div>
+            <div v-if="result" class="decision-flow-wrap mt-12">
+              <DecisionFlow
+                :state="result.predicted_state"
+                :rule-count="(result.rule_alerts || []).length"
+                :anomaly-ratio="anomalyInfo?.flagged_ratio ?? null"
+                :anomaly-high="anomalyHigh"
+                :anomaly-method="anomalyInfo?.method || 'ECOD'"
+              />
             </div>
             <InkEmptyState v-else image="inspection" title="暂无诊断结果" />
 
@@ -583,13 +594,13 @@ onUnmounted(() => {
               <div class="worn-head">
                 <span class="worn-lamp" :class="{ on: wornWarning.worn_alert }"></span>
                 <strong>刀具磨损预警</strong>
-                <span class="worn-state" :class="{ on: wornWarning.worn_alert }">
-                  {{ wornWarning.worn_alert ? '需要换刀' : '磨损正常' }}
+                <span class="worn-state" :class="{ on: wornWarning.worn_alert || wornWarning.error }">
+                  {{ wornWarning.error ? '磨损检测不可用' : wornWarning.worn_alert ? '磨损预警' : '未触发磨损预警' }}
                 </span>
-                <span class="muted small">检测头 AUROC {{ wornWarning.detector_metrics?.auroc ?? '--' }}</span>
+                <span v-if="!wornWarning.error" class="muted small">检测头 AUROC {{ wornWarning.detector_metrics?.auroc ?? '--' }}</span>
               </div>
-              <div class="worn-score-row">
-                <span class="muted small">worn 概率</span>
+              <div v-if="!wornWarning.error" class="worn-score-row">
+                <span class="muted small">磨损得分</span>
                 <div class="worn-track">
                   <div class="worn-fill" :style="{ width: `${wornScorePct}%` }"></div>
                   <div class="worn-threshold-mark" :style="{ left: `${(wornWarning.worn_threshold || 0.6) * 100}%` }"></div>
@@ -597,7 +608,7 @@ onUnmounted(() => {
                 <strong>{{ wornScorePct }}%</strong>
               </div>
               <div class="worn-foot">
-                <span class="muted small">阈值 {{ wornWarning.worn_threshold }}</span>
+                <span v-if="!wornWarning.error" class="muted small">阈值 {{ wornWarning.worn_threshold }}</span>
                 <span v-if="wornWarning.error" class="small" style="color: var(--red)">{{ wornWarning.error }}</span>
               </div>
             </div>
@@ -764,9 +775,9 @@ onUnmounted(() => {
           </div>
           <div class="panel-body">
             <div class="grid metric-grid">
-              <div class="optimization-metric"><span>剩余寿命</span><strong>{{ toolAdvice.remaining_minutes }} 分钟</strong></div>
-              <div class="optimization-metric"><span>下一单需求</span><strong>{{ toolAdvice.required_minutes }} 分钟</strong></div>
-              <div class="optimization-metric"><span>建议窗口</span><strong>{{ toolAdvice.suggested_window }}</strong></div>
+              <InkMetric class="optimization-metric" label="剩余寿命" icon="blade" tone="jade"><strong>{{ toolAdvice.remaining_minutes }} 分钟</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="下一单需求" icon="cart" tone="jade"><strong>{{ toolAdvice.required_minutes }} 分钟</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="建议窗口" icon="calendar" tone="indigo"><strong>{{ toolAdvice.suggested_window }}</strong></InkMetric>
             </div>
             <ul v-if="toolAdvice.reasons?.length" class="tool-reasons mt-12">
               <li v-for="reason in toolAdvice.reasons" :key="reason">{{ reason }}</li>
@@ -865,6 +876,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.diagnosis-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
 .tool-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .tool-card { padding: 14px 16px; display: grid; gap: 12px; }
 .tool-card-off { opacity: 0.62; }
@@ -917,9 +929,9 @@ onUnmounted(() => {
 .worn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--type-label); }
 .worn-lamp { width: 11px; height: 11px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--tint-green); }
 .worn-lamp.on { background: var(--red); box-shadow: 0 0 0 3px var(--tint-red); animation: worn-blink 1.2s infinite; }
-.worn-state { font-size: 11px; color: var(--green); }
+.worn-state { font-size: var(--type-meta); color: var(--green); }
 .worn-state.on { color: var(--warn-fg); font-weight: 600; }
-.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: 12px; color: var(--text-soft); }
+.worn-score-row { display: grid; grid-template-columns: 60px minmax(0,1fr) 48px; gap: 10px; align-items: center; font-size: var(--type-label); color: var(--text-soft); }
 .worn-track { position: relative; height: 10px; border-radius: 6px; background: var(--track-bg); overflow: hidden; }
 .worn-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--green), var(--amber) 60%, var(--red)); transition: width .3s ease; }
 .worn-threshold-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-soft); opacity: .55; }

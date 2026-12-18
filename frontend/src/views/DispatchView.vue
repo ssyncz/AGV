@@ -4,6 +4,7 @@ import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
 import InkPageSummary from '../components/InkPageSummary.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
+import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -144,9 +145,12 @@ async function createTask() {
         <div>
           <div class="panel-title">{{ mode === 'single' ? '单台 AGV 任务顺序优化' : '多台 AGV 联合调度' }}</div>
         </div>
-        <div class="segmented">
-          <button type="button" :class="{ active: mode === 'single' }" @click="mode = 'single'">单台顺序</button>
-          <button type="button" :class="{ active: mode === 'multi' }" @click="mode = 'multi'">多台联合</button>
+        <div class="toolbar-right">
+          <div class="segmented">
+            <button type="button" :class="{ active: mode === 'single' }" @click="mode = 'single'">单台顺序</button>
+            <button type="button" :class="{ active: mode === 'multi' }" @click="mode = 'multi'">多台联合</button>
+          </div>
+          <RouterLink class="btn btn-primary btn-sm" :to="{ name: 'map' }">查看三维调度地图</RouterLink>
         </div>
       </div>
       <div class="panel-body">
@@ -166,15 +170,16 @@ async function createTask() {
               <span v-if="task.due_at" class="cell-sub">交期 {{ new Date(task.due_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
             </span>
             <span class="tag">{{ task.pickup_node_detail?.code }} → {{ task.dropoff_node_detail?.code }}</span>
-            <span :class="`priority-${task.priority}`">P{{ task.priority }}</span>
+            <StatusBadge :status="task.status" :label="task.status_display" />
+            <span class="priority-chip" :class="`priority-${task.priority}`">P{{ task.priority }}</span>
           </label>
           <InkEmptyState v-if="!pendingTasks.length" image="dispatch" :title="online ? '暂无待调度任务' : '暂无法读取调度任务'" />
         </div>
 
         <div v-if="mode === 'single'" class="field mt-16">
-          <label>指定 AGV（可选，留空自动择优）</label>
+          <label>执行车辆</label>
           <select v-model="singleAgvId" class="select">
-            <option value="">系统自动选择单台 AGV</option>
+            <option value="">自动选车</option>
             <option v-for="agv in idleAgvs" :key="agv.id" :value="agv.id">{{ agv.code }} · 电量 {{ agv.battery_percent }}% · 载重 {{ agv.payload_capacity }}kg</option>
           </select>
         </div>
@@ -185,7 +190,7 @@ async function createTask() {
 
         <div class="toolbar-row mt-16">
           <span class="muted small">
-            已选 {{ selection.length }} 个任务<span v-if="mode === 'multi'"> · 权重越高越倾向少用车</span>
+            已选 {{ selection.length }} 项<span v-if="mode === 'multi'"> · 提高权重可减少用车</span>
           </span>
           <button
             class="btn btn-primary"
@@ -193,8 +198,8 @@ async function createTask() {
             @click="mode === 'single' ? runSingle() : runBatch()"
           >
             {{ mode === 'single'
-              ? (busy.single ? '正在优化...' : `优化单台 AGV 的 ${singleSelection.length} 个任务顺序`)
-              : (busy.batch ? '正在联合优化...' : '执行多台 AGV 联合调度') }}
+              ? (busy.single ? '优化中…' : '优化任务顺序')
+              : (busy.batch ? '优化中…' : '运行联合调度') }}
           </button>
         </div>
       </div>
@@ -227,5 +232,12 @@ async function createTask() {
 .dispatch-grid { grid-template-columns: minmax(0, 1fr); }
 .dispatch-summary { margin-bottom: 0; }
 .dispatch-grid .panel { grid-column: 1 / -1; }
-.dispatch-grid .task-select-list { max-height: 320px; }
+.dispatch-grid .task-select-list { max-height: 470px; }
+.dispatch-grid .panel-body { padding: 18px; }
+@media (max-width: 760px) {
+  .task-select-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .task-select-row .tag,
+  .task-select-row .badge { grid-column: 2; justify-self: start; }
+  .task-select-row .priority-chip { grid-column: 3; grid-row: 1; }
+}
 </style>

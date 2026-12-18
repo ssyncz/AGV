@@ -1,7 +1,9 @@
 <script setup>
+import InkMetric from '../components/InkMetric.vue'
+import InkMark from '../components/InkMark.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
@@ -17,6 +19,13 @@ const MODEL_LABELS = {
   arima: 'ARIMA/SARIMA',
   lightgbm: 'LightGBM（日历+滞后）',
 }
+const MODEL_MARKS = {
+  moving_average: { icon: 'fan', tone: 'jade' },
+  holt_winters: { icon: 'calendar', tone: 'gold' },
+  arima: { icon: 'compass', tone: 'indigo' },
+  lightgbm: { icon: 'dart', tone: 'violet' },
+}
+const modelMark = key => MODEL_MARKS[key] || { icon: 'abacus', tone: 'jade' }
 
 const subTab = ref('predict')
 const sourceKind = ref('dataset')
@@ -189,6 +198,36 @@ const chart = computed(() => {
     endLabel: forecast.at(-1)?.date,
   }
 })
+
+const historyLine = ref(null)
+const forecastLine = ref(null)
+
+async function playChartDraw() {
+  await nextTick()
+  const draw = (el, delay) => {
+    if (!el || typeof el.getTotalLength !== 'function') return
+    const len = el.getTotalLength()
+    if (!Number.isFinite(len) || len <= 0) return
+    el.style.transition = 'none'
+    el.style.strokeDasharray = `${len}`
+    el.style.strokeDashoffset = `${len}`
+    // 强制一次重排，确保过渡生效
+    void el.getBoundingClientRect()
+    el.style.transition = `stroke-dashoffset 820ms cubic-bezier(0.22, 0.61, 0.36, 1) ${delay}ms`
+    el.style.strokeDashoffset = '0'
+  }
+  draw(historyLine.value, 0)
+  draw(forecastLine.value, 620)
+  if (forecastLine.value) forecastLine.value.classList.add('is-visible')
+}
+
+const chartKey = computed(() => {
+  const h = result.value?.history || []
+  const f = result.value?.forecast || []
+  return `${h.length}-${f.length}-${h[0]?.date || ''}-${f.at(-1)?.date || ''}`
+})
+
+watch(chartKey, () => { playChartDraw() }, { immediate: true, flush: 'post' })
 
 function formatChartValue(value) {
   const number = Number(value)
@@ -455,6 +494,7 @@ async function viewRun(run) {
       selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
       model_requested: record.model_name,
       metrics: {
+        ...record.metrics?.[record.selected_model],
         mae: record.mae,
         rmse: record.rmse,
         mape: record.mape,
@@ -570,10 +610,10 @@ onUnmounted(() => {
 
     <div class="panel-body">
       <div v-if="pageStep === 'forecast'" class="grid stats-grid">
-        <div class="mini-stat panel"><span>累计预测</span><strong>{{ overview.total || 0 }}</strong></div>
-        <div class="mini-stat panel"><span>平均 MAPE</span><strong>{{ overview.average_mape || 0 }}%</strong></div>
-        <div class="mini-stat panel"><span>历史预测总量</span><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></div>
-        <div class="mini-stat panel"><span>候选模型</span><strong>{{ Object.keys(MODEL_LABELS).length - 1 }}</strong></div>
+        <InkMetric class="mini-stat panel" label="累计预测" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="平均 MAPE" icon="lens" tone="violet"><strong>{{ overview.average_mape || 0 }}%</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="历史预测总量" icon="cart" tone="jade"><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="候选模型" icon="abacus" tone="gold"><strong>{{ Object.keys(MODEL_LABELS).length - 1 }}</strong></InkMetric>
       </div>
 
       <div
@@ -635,19 +675,21 @@ onUnmounted(() => {
         <section v-if="pageStep === 'result' && result" class="panel">
           <div class="panel-head">
             <div><div class="panel-title">预测结果</div></div>
-            <span v-if="result" class="tag">{{ result.selected_model_label }}</span>
+            <div v-if="result" class="ink-model-name"><InkMark v-bind="modelMark(result.selected_model)" /><strong>{{ result.selected_model_label }}</strong></div>
           </div>
           <div class="panel-body">
             <div v-if="result && result.aggregation && result.aggregation.aggregated" class="notice mt-12">
               数据来源：{{ result.aggregation.note }}（数值列：{{ result.aggregation.value_column }}），共 {{ result.history_count }} 天历史数据
             </div>
             <div v-if="result" class="grid metric-grid">
-              <div class="optimization-metric"><span>预测模型</span><strong>{{ result.selected_model_label }}</strong></div>
-              <div class="optimization-metric"><span>预测总量{{ resultUnit ? `（${resultUnit}）` : '' }}</span><strong>{{ Math.round(result.predicted_total) }}</strong></div>
-              <div class="optimization-metric"><span>MAE</span><strong>{{ selectedMetrics.mae }}</strong></div>
-              <div class="optimization-metric"><span>RMSE</span><strong>{{ selectedMetrics.rmse }}</strong></div>
-              <div class="optimization-metric"><span>MAPE</span><strong>{{ selectedMetrics.mape }}%</strong></div>
-              <div class="optimization-metric"><span>预测期数</span><strong>{{ result.horizon }}</strong></div>
+              <InkMetric class="optimization-metric" label="预测模型" v-bind="modelMark(result.selected_model)"><strong>{{ result.selected_model_label }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" :label="`预测总量${resultUnit ? `（${resultUnit}）` : ''}`" icon="cart" tone="jade"><strong>{{ Math.round(result.predicted_total) }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="MAE" icon="abacus" tone="indigo"><strong>{{ selectedMetrics.mae }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="RMSE" icon="compass" tone="violet"><strong>{{ selectedMetrics.rmse }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="MAPE" icon="lens" tone="gold"><strong>{{ selectedMetrics.mape }}%</strong></InkMetric>
+              <InkMetric v-if="selectedMetrics.wape != null" class="optimization-metric" label="WAPE（含零订单期）" icon="compass" tone="indigo"><strong>{{ selectedMetrics.wape }}%</strong></InkMetric>
+              <InkMetric v-if="selectedMetrics.mean_bias != null" class="optimization-metric" label="平均偏差（预测−实际）" icon="abacus" tone="jade"><strong>{{ selectedMetrics.mean_bias > 0 ? '+' : '' }}{{ selectedMetrics.mean_bias }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" label="预测期数" icon="calendar" tone="green"><strong>{{ result.horizon }}</strong></InkMetric>
             </div>
             <InkEmptyState v-else image="forecast" title="暂无预测结果" />
 
@@ -686,8 +728,8 @@ onUnmounted(() => {
                     </text>
                   </g>
                   <text :x="(chart.plotLeft + chart.plotRight) / 2" :y="chart.height - 8" text-anchor="middle" class="chart-axis-title">日期</text>
-                  <polyline :points="chart.historyPoints" fill="none" stroke="var(--cyan)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-                  <polyline :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
+                  <polyline ref="historyLine" :key="`h-${chartKey}`" class="trend-line" :points="chart.historyPoints" fill="none" stroke="var(--cyan)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+                  <polyline ref="forecastLine" :key="`f-${chartKey}`" class="trend-forecast" :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
                   <line :x1="chart.historyEndX" :x2="chart.historyEndX" :y1="chart.plotTop" :y2="chart.plotBottom" class="forecast-divider" />
                   <text :x="chart.historyEndX + 9" :y="chart.plotTop + 13" class="forecast-divider-label">预测起点</text>
                 </svg>
@@ -700,21 +742,18 @@ onUnmounted(() => {
                 </div>
                 <div class="panel-body">
                   <div class="grid arima-diagnostic-grid">
-                    <div class="optimization-metric">
-                      <span>ADF 平稳性检验</span>
+                    <InkMetric class="optimization-metric" label="ADF 平稳性检验" icon="blade" tone="jade">
                       <div v-for="attempt in arimaDiagnostics.stationarity" :key="attempt.d">
                         差分 {{ attempt.d }} 次 · {{ testLabels[attempt.status] }}<span v-if="attempt.p_value != null"> · {{ pValue(attempt.p_value) }}</span>
                       </div>
-                    </div>
-                    <div class="optimization-metric">
-                      <span>平稳序列 · Ljung–Box</span>
+                    </InkMetric>
+                    <InkMetric class="optimization-metric" label="平稳序列 · Ljung–Box" icon="scroll" tone="indigo">
                       <div>{{ testLabels[arimaDiagnostics.series_test.status] }}</div>
                       <small v-if="arimaDiagnostics.series_test.lag != null">
                         滞后 {{ arimaDiagnostics.series_test.lag }} 期 · {{ pValue(arimaDiagnostics.series_test.p_value) }}
                       </small>
-                    </div>
-                    <div class="optimization-metric">
-                      <span>拟合残差 · Ljung–Box</span>
+                    </InkMetric>
+                    <InkMetric class="optimization-metric" label="拟合残差 · Ljung–Box" icon="lens" tone="violet">
                       <template v-if="arimaDiagnostics.residual_test">
                         <div>{{ testLabels[arimaDiagnostics.residual_test.status] }}</div>
                         <small v-if="arimaDiagnostics.residual_test.lag != null">
@@ -722,7 +761,7 @@ onUnmounted(() => {
                         </small>
                       </template>
                       <div v-else>采用均值或差分漂移预测</div>
-                    </div>
+                    </InkMetric>
                   </div>
                   <p v-if="arimaDiagnostics.candidates_tried" class="small muted">
                     共尝试 {{ arimaDiagnostics.candidates_tried }} 个阶数组合，
@@ -745,7 +784,7 @@ onUnmounted(() => {
                   <thead><tr><th>模型</th><th>评分 MAE</th><th>评分 RMSE</th><th>评分 MAPE</th><th>预测参数</th><th>状态</th></tr></thead>
                   <tbody>
                     <tr v-for="item in candidates" :key="item.key">
-                      <td class="cell-main">{{ item.label }}</td>
+                      <td class="cell-main"><span class="ink-model-name"><InkMark v-bind="modelMark(item.key)" />{{ item.label }}</span></td>
                       <td>{{ item.mae ?? '--' }}</td>
                       <td>{{ item.rmse ?? '--' }}</td>
                       <td>{{ item.mape != null ? `${item.mape}%` : '--' }}</td>
@@ -886,13 +925,13 @@ onUnmounted(() => {
           <div class="panel-body">
             <template v-if="planResult">
               <div class="grid planner-metrics">
-                <div><span>计划编号</span><strong class="mono">{{ planResult.plan_no }}</strong></div>
-                <div><span>计划期</span><strong>{{ planResult.planning_start }} → {{ planResult.planning_end }}</strong></div>
-                <div><span>生成任务</span><strong>{{ planResult.task_count }}</strong></div>
-                <div><span>路线数量</span><strong>{{ planResult.route_count || 0 }} 条</strong></div>
-                <div><span>预测订单</span><strong>{{ Math.round(planResult.forecast_order_total) }}</strong></div>
-                <div><span>需求缓冲</span><strong>{{ planResult.demand_buffer_percent }}%</strong></div>
-                <div><span>换算比例</span><strong>{{ planResult.tasks_per_order }} 任务/单</strong></div>
+                <InkMetric label="计划编号" icon="scroll" tone="indigo"><strong class="mono">{{ planResult.plan_no }}</strong></InkMetric>
+                <InkMetric label="计划期" icon="calendar" tone="green"><strong>{{ planResult.planning_start }} → {{ planResult.planning_end }}</strong></InkMetric>
+                <InkMetric label="生成任务" icon="cart" tone="jade"><strong>{{ planResult.task_count }}</strong></InkMetric>
+                <InkMetric label="路线数量" icon="compass" tone="indigo"><strong>{{ planResult.route_count || 0 }} 条</strong></InkMetric>
+                <InkMetric label="预测订单" icon="book" tone="violet"><strong>{{ Math.round(planResult.forecast_order_total) }}</strong></InkMetric>
+                <InkMetric label="需求缓冲" icon="insert" tone="gold"><strong>{{ planResult.demand_buffer_percent }}%</strong></InkMetric>
+                <InkMetric label="换算比例" icon="abacus" tone="violet"><strong>{{ planResult.tasks_per_order }} 任务/单</strong></InkMetric>
               </div>
               <RouterLink v-if="planResult.work_order" class="notice success mt-12" :to="{ path: '/work-orders', query: { work_order: planResult.work_order } }">
                 已同步创建执行工单 <strong class="mono">{{ planResult.work_order_no }}</strong>，点击查看工单主线与质量/设备记录。
@@ -913,12 +952,12 @@ onUnmounted(() => {
                 {{ scheduleRun.late_task_count }} 个任务拖期，总拖期 {{ Number(scheduleRun.total_tardiness_seconds || 0).toFixed(1) }} 秒。请增加车辆、放宽交期或降低需求缓冲。
               </div>
               <div class="grid planner-metrics mt-16">
-                <div><span>使用 AGV</span><strong>{{ scheduleRun.agv_count }} 台</strong></div>
-                <div><span>计划跨度</span><strong>{{ Number(scheduleRun.makespan_seconds || 0).toFixed(1) }} s</strong></div>
-                <div><span>准点率</span><strong>{{ scheduleRun.on_time_rate }}%</strong></div>
-                <div><span>拖期任务</span><strong>{{ scheduleRun.late_task_count }}</strong></div>
-                <div><span>总拖期</span><strong>{{ Number(scheduleRun.total_tardiness_seconds || 0).toFixed(1) }} s</strong></div>
-                <div><span>总里程</span><strong>{{ Number(scheduleRun.total_distance || 0).toFixed(1) }} m</strong></div>
+                <InkMetric label="使用 AGV" icon="cart" tone="jade"><strong>{{ scheduleRun.agv_count }} 台</strong></InkMetric>
+                <InkMetric label="计划跨度" icon="calendar" tone="indigo"><strong>{{ Number(scheduleRun.makespan_seconds || 0).toFixed(1) }} s</strong></InkMetric>
+                <InkMetric label="准点率" icon="fan" tone="green"><strong>{{ scheduleRun.on_time_rate }}%</strong></InkMetric>
+                <InkMetric label="拖期任务" icon="bell" tone="gold"><strong>{{ scheduleRun.late_task_count }}</strong></InkMetric>
+                <InkMetric label="总拖期" icon="dart" tone="gold"><strong>{{ Number(scheduleRun.total_tardiness_seconds || 0).toFixed(1) }} s</strong></InkMetric>
+                <InkMetric label="总里程" icon="compass" tone="violet"><strong>{{ Number(scheduleRun.total_distance || 0).toFixed(1) }} m</strong></InkMetric>
               </div>
             </template>
           </div>
@@ -940,7 +979,7 @@ onUnmounted(() => {
               <tr v-for="run in runs" :key="run.id">
                 <td class="mono">{{ run.id }}</td>
                 <td>{{ run.model_display }}</td>
-                <td class="cell-main">{{ MODEL_LABELS[run.selected_model] || run.selected_model }}</td>
+                <td class="cell-main"><span class="ink-model-name"><InkMark v-bind="modelMark(run.selected_model)" />{{ MODEL_LABELS[run.selected_model] || run.selected_model }}</span></td>
                 <td>{{ run.source_display }}</td>
                 <td>{{ run.history_count }}</td>
                 <td>{{ run.horizon }}</td>
@@ -1086,5 +1125,20 @@ onUnmounted(() => {
   .route-edit-grid { grid-template-columns: 1fr; }
   .route-config-entry, .route-page-actions { align-items: stretch; flex-direction: column; }
   .forecast-next-row { align-items: stretch; flex-direction: column; }
+}
+
+/* ---- ⑩ 预测曲线逐点绘制 ---- */
+.trend-line {
+  stroke-linejoin: round;
+}
+.trend-forecast {
+  opacity: 0;
+  transition: opacity 420ms ease;
+}
+.trend-forecast.is-visible {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .trend-forecast { opacity: 1; transition: none; }
 }
 </style>

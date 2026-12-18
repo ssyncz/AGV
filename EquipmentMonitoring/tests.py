@@ -18,6 +18,12 @@ class EquipmentServiceTests(TestCase):
         metrics = get_model_bundle()["metrics"]
         self.assertGreaterEqual(metrics["accuracy"], 0.9)
         self.assertGreaterEqual(metrics["f1_macro"], 0.9)
+        self.assertGreater(metrics["calibration_samples"], 0)
+        self.assertEqual(
+            metrics["training_samples"] + metrics["calibration_samples"] + metrics["validation_samples"],
+            metrics["dataset_rows"],
+        )
+        self.assertEqual(metrics["alert"]["source"], "独立校准集 F1 最优")
 
     def test_model_bundle_reports_algorithm_and_per_class_metrics(self):
         bundle = get_model_bundle(model_type="random_forest", use_smote=False)
@@ -39,6 +45,8 @@ class EquipmentServiceTests(TestCase):
         self.assertEqual(result["sample_count"], 50)
         self.assertIn(result["predicted_state"], {"worn", "fault"})
         self.assertIn("feature_importance", result)
+        self.assertTrue(result["worn_warning"]["available"], result["worn_warning"])
+        self.assertGreater(result["worn_warning"]["worn_score"], 0)
 
     def test_fault_sample_contains_rule_alerts(self):
         result = diagnose_equipment(generate_demo_series("fault", points=50))

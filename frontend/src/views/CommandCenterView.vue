@@ -217,7 +217,7 @@ onUnmounted(() => clearInterval(timer))
   transition: background 150ms ease;
 }
 .status-item:hover { background: color-mix(in srgb, var(--tile-fg) 12%, var(--tile-bg)); }
-.status-item .status-label { color: inherit; font-size: 11px; font-weight: 650; }
+.status-item .status-label { color: inherit; font-size: var(--type-caption); font-weight: 650; }
     .status-item:last-child { border-right: 0; }
 .status-item strong {
   color: inherit;
@@ -226,7 +226,7 @@ onUnmounted(() => clearInterval(timer))
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-.status-item em { color: inherit; font-size: 12px; font-style: normal; font-weight: 500; }
+.status-item em { color: inherit; font-size: var(--type-caption); font-style: normal; font-weight: 500; }
 
 /* ---------- 统一运营动态区 ---------- */
 .command-feed { overflow: hidden; }

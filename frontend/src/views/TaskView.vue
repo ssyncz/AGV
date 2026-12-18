@@ -1,16 +1,19 @@
 <script setup>
 import InkEmptyState from '../components/InkEmptyState.vue'
+import InkMark from '../components/InkMark.vue'
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
 import ActionMenu from '../components/ActionMenu.vue'
+import { useLinkedTask } from '../useLinkedTask'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
 })
 const route = useRoute()
+const { linkedTaskId, linkedTask, taskLoading, taskError, reloadLinkedTask } = useLinkedTask(() => props.tasks)
 const emit = defineEmits(['refresh', 'notify'])
 const query = ref('')
 const statusFilter = ref('')
@@ -18,7 +21,7 @@ const expanded = ref(null)
 const busyId = ref(null)
 const planFilter = computed(() => String(route.query.plan || ''))
 const workOrderFilter = computed(() => String(route.query.work_order || ''))
-const isGroupView = computed(() => !planFilter.value && !workOrderFilter.value)
+const isGroupView = computed(() => !linkedTaskId.value && !planFilter.value && !workOrderFilter.value)
 const nodeMap = computed(() => Object.fromEntries(props.nodes.map((node) => [node.id, node])))
 
 function compareTasks(left, right) {
@@ -71,6 +74,7 @@ const workOrderGroups = computed(() => {
 })
 
 const filtered = computed(() => {
+  if (linkedTaskId.value) return linkedTask.value ? [linkedTask.value] : []
   const keyword = query.value.trim().toLowerCase()
   return props.tasks
     .filter((task) => {
@@ -203,6 +207,7 @@ async function runAction(task, action) {
     const messages = { start: '任务已开始执行', complete: '任务已完成，AGV 位置和电量已更新', cancel: '任务已取消' }
     emit('notify', { message: messages[action] })
     emit('refresh')
+    if (linkedTaskId.value) await reloadLinkedTask()
   } catch (error) {
     emit('notify', { message: error.message, type: 'error' })
   } finally {
@@ -228,13 +233,17 @@ async function runAction(task, action) {
             <span class="workorder-entry-arrow">→</span>
           </div>
           <div class="workorder-entry-stats">
-            <div><span>任务</span><strong>{{ group.tasks.length }}</strong></div>
-            <div><span>已排程</span><strong>{{ group.scheduledCount }}</strong></div>
-            <div><span>待调度</span><strong>{{ group.pendingCount }}</strong></div>
-            <div><span>已完成</span><strong>{{ group.completedCount }}</strong></div>
+            <div><span class="ink-model-name"><InkMark icon="scroll" tone="violet" />任务</span><strong>{{ group.tasks.length }}</strong></div>
+            <div class="status-tile badge-scheduled"><span class="ink-model-name"><InkMark icon="calendar" tone="indigo" />已排程</span><strong>{{ group.scheduledCount }}</strong></div>
+            <div class="status-tile badge-pending"><span class="ink-model-name"><InkMark icon="bell" tone="gold" />待调度</span><strong>{{ group.pendingCount }}</strong></div>
+            <div class="status-tile badge-completed"><span class="ink-model-name"><InkMark icon="blade" tone="green" />已完成</span><strong>{{ group.completedCount }}</strong></div>
           </div>
           <div class="workorder-entry-foot">
-            <span class="badge badge-assigned">{{ group.assignedCount + group.inProgressCount }} 个执行中/已分配</span>
+            <div class="workorder-entry-status">
+              <StatusBadge v-if="group.pendingCount" status="pending" :label="`${group.pendingCount} 待调度`" />
+              <StatusBadge v-if="group.assignedCount + group.inProgressCount" status="in_progress" :label="`${group.assignedCount + group.inProgressCount} 执行中`" />
+              <StatusBadge v-if="group.completedCount" status="completed" :label="`${group.completedCount} 已完成`" />
+            </div>
             <span class="link-btn">{{ group.scheduleRunCount }} 个排期 · 查看任务顺序</span>
           </div>
         </RouterLink>
@@ -246,26 +255,27 @@ async function runAction(task, action) {
   <section v-else class="panel">
     <div class="panel-head">
       <div>
-        <div class="panel-title">{{ workOrderFilter ? `工单 ${currentTaskGroup?.work_order_no || workOrderFilter}` : '生产计划运输任务' }}</div>
+        <div class="panel-title">{{ linkedTaskId ? linkedTask?.task_no || '运输任务详情' : workOrderFilter ? `工单 ${currentTaskGroup?.work_order_no || workOrderFilter}` : '生产计划运输任务' }}</div>
       </div>
       <div class="toolbar-right">
         <RouterLink class="btn btn-sm" to="/tasks">← 返回运输任务总览</RouterLink>
+        <RouterLink v-if="linkedTask?.route?.nodes?.length" class="btn btn-sm" :to="{ path: '/map', query: { task: linkedTask.id } }">看路线</RouterLink>
         <span v-if="planFilter" class="tag">计划 ID {{ planFilter }}</span>
         <span v-if="workOrderFilter" class="tag">工单 {{ currentTaskGroup?.work_order_no || workOrderFilter }}</span>
-        <input v-model="query" class="input filter-input" placeholder="搜索任务、货物或 AGV..." />
-        <select v-model="statusFilter" class="select" style="width: 130px">
+        <input v-if="!linkedTaskId" v-model="query" class="input filter-input" placeholder="搜索任务、货物或 AGV..." />
+        <select v-if="!linkedTaskId" v-model="statusFilter" class="select" style="width: 130px">
           <option value="">全部状态</option><option value="pending">待调度</option><option value="assigned">已分配</option><option value="in_progress">执行中</option><option value="completed">已完成</option><option value="cancelled">已取消</option>
         </select>
       </div>
     </div>
     <div class="panel-body">
       <div v-if="currentTaskGroup" class="workorder-context-strip">
-        <div><span>工单任务总数</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
-        <div><span>排期批次</span><strong>{{ currentTaskGroup.scheduleRunCount }}</strong></div>
-        <div><span>已生成调度顺序</span><strong>{{ currentTaskGroup.scheduledCount }}</strong></div>
-        <div><span>待调度</span><strong>{{ currentTaskGroup.pendingCount }}</strong></div>
-        <div><span>已分配/执行中</span><strong>{{ currentTaskGroup.assignedCount + currentTaskGroup.inProgressCount }}</strong></div>
-        <div><span>已完成</span><strong>{{ currentTaskGroup.completedCount }}</strong></div>
+        <div><span class="ink-model-name"><InkMark icon="scroll" tone="violet" />工单任务总数</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
+        <div><span class="ink-model-name"><InkMark icon="book" tone="violet" />排期批次</span><strong>{{ currentTaskGroup.scheduleRunCount }}</strong></div>
+        <div class="status-tile badge-scheduled"><span class="ink-model-name"><InkMark icon="calendar" tone="indigo" />已生成调度顺序</span><strong>{{ currentTaskGroup.scheduledCount }}</strong></div>
+        <div class="status-tile badge-pending"><span class="ink-model-name"><InkMark icon="bell" tone="gold" />待调度</span><strong>{{ currentTaskGroup.pendingCount }}</strong></div>
+        <div class="status-tile badge-in_progress"><span class="ink-model-name"><InkMark icon="cart" tone="indigo" />已分配/执行中</span><strong>{{ currentTaskGroup.assignedCount + currentTaskGroup.inProgressCount }}</strong></div>
+        <div class="status-tile badge-completed"><span class="ink-model-name"><InkMark icon="blade" tone="green" />已完成</span><strong>{{ currentTaskGroup.completedCount }}</strong></div>
       </div>
       <div v-if="selectedPlanIds.length" class="section-toolbar mt-12">
         <span class="muted small">当前计划：{{ selectedPlanIds.join(' / ') }}</span>
@@ -273,7 +283,7 @@ async function runAction(task, action) {
       </div>
       <div v-if="scheduleRunGroups.length" class="schedule-run-stack mt-16">
         <section v-for="(run, runIndex) in scheduleRunGroups" :key="run.key" class="schedule-run-panel">
-          <div class="schedule-run-head">
+          <div v-if="!linkedTaskId" class="schedule-run-head">
             <div>
               <div class="schedule-run-title">排期批次 {{ runIndex + 1 }}<span v-if="run.schedule_run" class="tag">调度运行 #{{ run.schedule_run }}</span></div>
               <div class="cell-sub">{{ run.schedule_run ? `${run.algorithm} · ${formatDateTime(run.created_at)} · ${orderRangeLabel(run)}` : '这些任务尚未生成排期' }}</div>
@@ -291,7 +301,7 @@ async function runAction(task, action) {
               <thead><tr><th>调度顺序</th><th>任务</th><th>路线</th><th>时间约束</th><th>货物</th><th>AGV / 车内顺序</th><th>里程/耗时</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>
                 <template v-for="task in run.tasks" :key="task.id">
-                  <tr>
+                  <tr class="status-row" :class="`badge-${task.status}`">
                     <td><span v-if="task.dispatch_order" class="dispatch-order-badge">#{{ task.dispatch_order }}</span><span v-else class="tag">待排程</span></td>
                     <td><div class="cell-main mono">{{ task.task_no }}<span v-if="task.biz_type && task.biz_type !== 'transport'" class="tag biz-tag" :class="task.biz_type">{{ task.biz_type_display }}</span></div><div class="cell-sub">{{ task.operation_step_name ? `工序 ${task.operation_step_name} · ` : '' }}<RouterLink v-if="task.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: task.work_order } }">工单 {{ task.work_order_no }}</RouterLink><span v-else>{{ task.production_plan_no ? `计划 ${task.production_plan_no}` : formatDateTime(task.created_at) }}</span></div></td>
                     <td><span class="strong">{{ task.pickup_node_detail?.code }}</span> → <span class="strong">{{ task.dropoff_node_detail?.code }}</span></td>
@@ -318,7 +328,7 @@ async function runAction(task, action) {
                       </div>
                     </td>
                   </tr>
-                  <tr v-if="expanded === task.id">
+                  <tr v-if="linkedTaskId || expanded === task.id">
                     <td colspan="9">
                       <div class="route-detail">
                         <div><span class="muted">规划路线：</span><span class="mono">{{ routeText(task) || '暂无路线' }}</span></div>
@@ -334,27 +344,37 @@ async function runAction(task, action) {
           </div>
         </section>
       </div>
-      <InkEmptyState v-else class="mt-16" image="dispatch" title="该筛选条件下没有运输任务" />
+      <InkEmptyState v-else class="mt-16" image="dispatch" :title="linkedTaskId ? taskLoading ? '正在读取任务…' : taskError || '未找到运输任务' : '该筛选条件下没有运输任务'" />
     </div>
   </section>
 </template>
 
 <style scoped>
 .workorder-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.workorder-entry { display: grid; gap: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
+.workorder-entry { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-entry:hover { border-color: var(--accent-line); background: var(--fill-2); transform: translateY(-1px); }
 .workorder-entry-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .workorder-entry-no { color: var(--text); font-size: 14px; font-weight: 800; }
 .workorder-entry-arrow { color: var(--cyan); font-size: 21px; line-height: 1; }
 .workorder-entry-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
-.workorder-entry-stats > div { display: grid; gap: 4px; padding: 9px; border-radius: 8px; background: var(--fill-2); }
-.workorder-entry-stats span { color: var(--muted); font-size: 12px; }
+.workorder-entry-stats > div { display: grid; min-width: 0; gap: 4px; padding: 8px; }
+.workorder-entry-stats > div:not(.status-tile) { border-radius: 8px; background: var(--fill-2); }
+.workorder-entry-stats span { font-size: 12px; }
 .workorder-entry-stats strong { font-size: 16px; }
 .workorder-entry-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .workorder-context-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-1); }
-.workorder-context-strip > div { display: grid; gap: 3px; }
-.workorder-context-strip span { color: var(--muted); font-size: 12px; }
+.workorder-context-strip > div { display: grid; gap: 3px; padding: 6px 8px; }
+.workorder-context-strip span { font-size: 12px; }
+.workorder-entry-stats .ink-mark, .workorder-context-strip .ink-mark { width: 20px; height: 20px; font-size: 10px; }
 .workorder-context-strip strong { font-size: 15px; }
+
+.workorder-entry-stats .tone-blue { --metric-tone: var(--blue); }
+.workorder-entry-stats .tone-amber { --metric-tone: var(--amber); }
+.workorder-entry-stats .tone-green { --metric-tone: var(--green); }
+.workorder-context-strip .tone-blue { --metric-tone: var(--blue); }
+.workorder-context-strip .tone-amber { --metric-tone: var(--amber); }
+.workorder-context-strip .tone-purple { --metric-tone: var(--purple); }
+.workorder-context-strip .tone-green { --metric-tone: var(--green); }
 .dispatch-order-badge { display: inline-grid; place-items: center; min-width: 34px; padding: 4px 7px; border-radius: 8px; background: var(--tint-green); color: var(--ok-fg); font-size: 12px; font-weight: 800; }
 .schedule-run-stack { display: grid; gap: 14px; }
 .schedule-run-panel { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--fill-1); }

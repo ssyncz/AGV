@@ -1,4 +1,5 @@
 <script setup>
+import InkMetric from './InkMetric.vue'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 
@@ -99,15 +100,15 @@ function taskAria(group, task, index) {
     </div>
     <div class="panel-body">
       <div class="grid metric-grid">
-        <div class="optimization-metric"><span>任务数量</span><strong>{{ result.run.task_count }}</strong></div>
-        <div class="optimization-metric"><span>使用 AGV</span><strong>{{ result.run.agv_count }} 台</strong></div>
-        <div class="optimization-metric"><span>总完工耗时</span><strong>{{ formatDuration(result.run.makespan_seconds) }}</strong></div>
-        <div class="optimization-metric"><span>总里程</span><strong>{{ Number(result.run.total_distance || 0).toFixed(1) }} m</strong></div>
-        <div class="optimization-metric"><span>避碰等待</span><strong>{{ formatDuration(result.run.total_wait_seconds) }}</strong></div>
-        <div class="optimization-metric"><span>准点率</span><strong>{{ result.run.on_time_rate }}%</strong></div>
-        <div class="optimization-metric"><span>拖期任务</span><strong>{{ result.run.late_task_count }}</strong></div>
-        <div class="optimization-metric"><span>总拖期</span><strong>{{ formatDuration(result.run.total_tardiness_seconds) }}</strong></div>
-        <div class="optimization-metric highlight"><span>综合目标改进</span><strong>{{ result.run.improvement_percent }}%</strong></div>
+        <InkMetric class="optimization-metric" label="任务数量" icon="book" tone="indigo"><strong>{{ result.run.task_count }}</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="使用 AGV" icon="cart" tone="jade"><strong>{{ result.run.agv_count }} 台</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="总完工耗时" icon="calendar" tone="indigo"><strong>{{ formatDuration(result.run.makespan_seconds) }}</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="总里程" icon="cart" tone="jade"><strong>{{ Number(result.run.total_distance || 0).toFixed(1) }} m</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="避碰等待" icon="bell" tone="gold"><strong>{{ formatDuration(result.run.total_wait_seconds) }}</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="准点率" icon="fan" tone="green"><strong>{{ result.run.on_time_rate }}%</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="拖期任务" icon="bell" tone="gold"><strong>{{ result.run.late_task_count }}</strong></InkMetric>
+        <InkMetric class="optimization-metric" label="总拖期" icon="bell" tone="gold"><strong>{{ formatDuration(result.run.total_tardiness_seconds) }}</strong></InkMetric>
+        <InkMetric class="optimization-metric highlight" label="综合目标改进" icon="blade" tone="jade"><strong>{{ result.run.improvement_percent }}%</strong></InkMetric>
       </div>
 
       <div class="comparison-strip">
@@ -121,8 +122,7 @@ function taskAria(group, task, index) {
       <div class="gantt-shell mt-16">
         <div class="gantt-caption">
           <div>
-            <strong>按 AGV 查看任务执行顺序</strong>
-            <span>每一行是一台 AGV；横向表示时间，任务按 #1、#2… 的顺序执行。任务条之间的空白代表等待、避碰或转场。</span>
+            <strong>车辆排程</strong>
           </div>
           <div class="gantt-window">
             <span>计划时间窗</span>
@@ -134,8 +134,7 @@ function taskAria(group, task, index) {
         <div class="gantt-legend">
           <span><i class="legend-swatch normal"></i>正常任务</span>
           <span><i class="legend-swatch late"></i>拖期任务</span>
-          <span><i class="legend-swatch gap"></i>空白段 = 等待 / 转场</span>
-          <span class="gantt-legend-note">悬停任务条可查看起止时间</span>
+          <span><i class="legend-swatch gap"></i>等待 / 转场</span>
         </div>
 
         <div class="gantt-chart">
@@ -259,7 +258,6 @@ function taskAria(group, task, index) {
 .gantt-window small { color: var(--muted); font-size: 10.5px; }
 .gantt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 14px 0 9px; color: var(--text-soft); font-size: 11px; }
 .gantt-legend > span { display: inline-flex; align-items: center; gap: 7px; }
-.gantt-legend-note { margin-left: auto; color: var(--muted); }
 .legend-swatch { width: 20px; height: 7px; border-radius: 3px; background: linear-gradient(90deg, var(--cyan), var(--green)); }
 .legend-swatch.late { background: linear-gradient(90deg, var(--red), var(--amber)); }
 .legend-swatch.gap { background: repeating-linear-gradient(135deg, var(--line-strong) 0 4px, transparent 4px 8px); border: 1px solid var(--line); }
@@ -339,7 +337,6 @@ function taskAria(group, task, index) {
   .gantt-chart { overflow-x: auto; padding-bottom: 5px; }
   .gantt-caption { flex-direction: column; gap: 10px; }
   .gantt-window { width: 100%; min-width: 0; }
-  .gantt-legend-note { margin-left: 0; }
   .gantt-axis,
   .gantt-row {
     grid-template-columns: 92px minmax(0, 1fr);

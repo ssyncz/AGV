@@ -1,8 +1,10 @@
 ﻿<script setup>
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import WuxiaIcon from '../components/WuxiaIcon.vue'
+import ToolChangeTimeline from '../components/ToolChangeTimeline.vue'
+import { api } from '../api'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -18,6 +20,28 @@ const task = computed(() => journeyTasks.value.find((item) => item.id === taskId
   || journeyTasks.value[0])
 const returning = computed(() => leg.value === 'tool_return')
 const journeyLabel = computed(() => returning.value ? '旧刀回收' : '新刀配送')
+const toolChanges = ref([])
+const changeError = ref('')
+const currentChange = computed(() => task.value && toolChanges.value.find(change =>
+  [change.change_task_no, change.return_task_no].includes(task.value.task_no)))
+const delivery = computed(() => returning.value
+  ? props.tasks.find(item => item.task_no === currentChange.value?.change_task_no) : task.value)
+const recovery = computed(() => returning.value ? task.value
+  : props.tasks.find(item => item.task_no === currentChange.value?.return_task_no))
+
+watch(() => props.tasks, async (_, __, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const changes = await api.toolChangeHistory()
+    if (current) {
+      toolChanges.value = changes
+      changeError.value = ''
+    }
+  } catch {
+    if (current) changeError.value = '换刀记录读取失败'
+  }
+}, { immediate: true })
 function selectLeg(value) {
   leg.value = value
   taskId.value = null
@@ -38,7 +62,7 @@ const modules = [
 
   { path: '/dispatch', label: '调度中心', icon: 'dart', group: '生产执行', tint: 'teal', hot: ['调度', 'AGV', '协同'] },
   { path: '/tasks', label: '运输任务', icon: 'cart', group: '生产执行', tint: 'cyan', hot: ['任务', '运输', '路线'] },
-  { path: '/map', label: '地图监控', icon: 'compass', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线'] },
+  { path: '/map', label: '三维地图', icon: 'compass', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线'] },
   { path: '/plans', label: '生产计划', icon: 'calendar', group: '生产执行', tint: 'amber', hot: ['计划', '排程', '预测'] },
 
   { path: '/agvs', label: 'AGV 管理', icon: 'wheel', group: '资源与质量', tint: 'sky', hot: ['车辆', '电量', '载重'] },
@@ -77,6 +101,16 @@ const promos = [
   <div class="portal">
     <section class="ink-banner" aria-labelledby="ink-title">
       <img class="ink-art" src="/dao-jian-wuxia-banner.webp" alt="" fetchpriority="high" />
+      <div class="ink-atmosphere" aria-hidden="true">
+        <span class="ink-mist ink-mist-distant"></span>
+        <span class="ink-mist ink-mist-near"></span>
+        <div class="ink-leaves">
+          <span v-for="leaf in 6" :key="leaf" class="ink-leaf"></span>
+        </div>
+        <div class="ink-birds">
+          <span v-for="bird in 3" :key="bird" class="ink-bird"><i></i></span>
+        </div>
+      </div>
       <div class="ink-content">
         <div class="ink-title-row">
           <h2 id="ink-title">刀剑如梦</h2>
@@ -124,19 +158,21 @@ const promos = [
         </dl>
       </div>
       <p v-else class="journey-note">{{ loading ? '正在查询运输任务…' : `暂无${journeyLabel}任务。` }}</p>
+      <p v-if="task && changeError" class="journey-note" role="status">{{ changeError }}</p>
+      <ToolChangeTimeline v-else-if="task" class="mt-12" :change="currentChange" :delivery="delivery" :recovery="recovery" />
       <div class="journey-actions">
-        <RouterLink to="/tasks">查看运输任务 <span aria-hidden="true">↗</span></RouterLink>
-        <RouterLink to="/tool-archive">刀具档案 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink v-if="task?.route?.nodes?.length" :to="{ path: '/map', query: { task: task.id } }">看路线 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink :to="{ path: '/tasks', query: task ? { task: task.id } : {} }">{{ task ? '任务详情' : '运输任务' }} <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink :to="{ path: '/tool-archive', query: task ? { task: task.task_no } : {} }">刀具档案 <span aria-hidden="true">↗</span></RouterLink>
       </div>
     </section>
 
     <div class="portal-tools">
       <h2>功能入口</h2>
-      <input v-model="keyword" type="search" aria-label="搜索功能" placeholder="搜索功能，例如 工单、缺陷、预测" />
+      <input v-model="keyword" type="search" aria-label="搜索功能" placeholder="搜索功能" />
     </div>
     <div class="body">
-      <aside class="rail">
-        <div class="rail-title">功能分类</div>
+      <aside class="rail" aria-label="功能分类">
         <button v-for="g in groups" :key="g"
                 class="rail-item" :class="{ active: activeGroup === g }"
                 @click="activeGroup = g">
@@ -150,13 +186,9 @@ const promos = [
             <span class="stripe"></span>
             <div class="card-top">
               <span class="card-icon"><WuxiaIcon :name="m.icon" /></span>
-              <span class="card-group">{{ m.group }}</span>
+              <span class="card-arrow" aria-hidden="true">↗</span>
             </div>
             <div class="card-title">{{ m.label }}</div>
-            <div class="card-foot">
-              <span class="card-hint">进入 →</span>
-              <span class="card-tag">{{ m.hot[0] }}</span>
-            </div>
           </RouterLink>
         </div>
         <InkEmptyState v-else title="没有匹配的模块">
@@ -201,6 +233,73 @@ const promos = [
 }
 .ink-art, .ink-banner::after { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ink-art { z-index: -2; object-fit: cover; object-position: center 29%; }
+.ink-atmosphere {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent 30%, #000 60%);
+}
+.ink-mist {
+  position: absolute;
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, transparent, #000 24%, #000 76%, transparent);
+}
+.ink-mist-distant {
+  inset: 16% -12% 5% 13%;
+  background:
+    radial-gradient(ellipse 27% 15% at 26% 70%, #fcfaf1d1 5%, transparent 100%),
+    radial-gradient(ellipse 31% 20% at 50% 63%, #fffcf2e8 6%, transparent 100%),
+    radial-gradient(ellipse 28% 18% at 79% 52%, #faf8f0c4 8%, transparent 100%);
+  opacity: .49;
+}
+.ink-mist-near {
+  inset: 44% -19% -32% 19%;
+  background:
+    radial-gradient(ellipse 25% 22% at 28% 52%, #fdf9e9e8, transparent),
+    radial-gradient(ellipse 31% 28% at 70% 37%, #f9f6efd6, transparent);
+  opacity: .52;
+}
+.ink-leaves, .ink-birds { position: absolute; inset: 0; }
+.ink-leaf {
+  position: absolute;
+  top: var(--leaf-top, 29%);
+  left: var(--leaf-left, 68%);
+  width: var(--leaf-width, 15px);
+  height: var(--leaf-height, 5px);
+  border-radius: 84% 0 84% 0;
+  background: linear-gradient(115deg, #9a9b7a, #3d4e3f);
+  box-shadow: 0 0 4px #38504422;
+  opacity: 0;
+}
+.ink-leaf:nth-child(2) { --leaf-top: 26%; --leaf-left: 93%; --leaf-width: 11px; --leaf-height: 4px; --leaf-delay: -2.4s; }
+.ink-leaf:nth-child(3) { --leaf-top: 48%; --leaf-left: 84%; --leaf-delay: -5.1s; }
+.ink-leaf:nth-child(4) { --leaf-top: 12%; --leaf-left: 95%; --leaf-width: 13px; --leaf-delay: -6.1s; }
+.ink-leaf:nth-child(5) { --leaf-top: 67%; --leaf-left: 70%; --leaf-width: 18px; --leaf-height: 6px; --leaf-delay: -3.1s; }
+.ink-leaf:nth-child(6) { --leaf-top: 38%; --leaf-left: 97%; --leaf-width: 12px; --leaf-delay: -1.2s; }
+.ink-bird {
+  position: absolute;
+  top: var(--bird-top, 24%);
+  right: var(--bird-right, 23%);
+  width: 25px;
+  height: 12px;
+  color: #3c473b;
+  opacity: 0;
+}
+.ink-bird:nth-child(2) { --bird-top: 20%; --bird-right: 20%; --bird-size: .71; }
+.ink-bird:nth-child(3) { --bird-top: 16%; --bird-right: 16%; --bird-size: .54; }
+.ink-bird i, .ink-bird i::before, .ink-bird i::after { position: absolute; display: block; }
+.ink-bird i { inset: 0; }
+.ink-bird i::before, .ink-bird i::after {
+  content: "";
+  top: 1px;
+  width: 13px;
+  height: 7px;
+  border-top: 1.8px solid currentColor;
+}
+.ink-bird i::before { left: 0; border-radius: 85% 44% 0 0; transform: rotate(23deg); }
+.ink-bird i::after { right: 0; border-radius: 44% 85% 0 0; transform: rotate(-23deg); }
 .ink-banner::after {
   content: "";
   z-index: -1;
@@ -238,6 +337,47 @@ const promos = [
 .ink-entry:focus-visible { outline: 2px solid #244d40; outline-offset: 3px; }
 .ink-entry-secondary { margin-left: 8px; text-decoration: none; background: rgba(255, 250, 238, 0.76); color: #285342; }
 .ink-entry-secondary:hover { background: #fffaf0; color: #1f4436; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ink-art { animation: ink-art-drift 18s ease-in-out infinite alternate; }
+  .ink-mist-distant { animation: ink-mist-cross 11s -3s ease-in-out infinite alternate; }
+  .ink-mist-near { animation: ink-mist-rise 8s -2s ease-in-out infinite alternate; }
+  .ink-leaf { animation: ink-leaf-drift 7s var(--leaf-delay, -1.8s) linear infinite; }
+  .ink-bird { animation: ink-bird-flight 8.5s -1.35s linear infinite; }
+  .ink-bird i { animation: ink-bird-wings 860ms infinite alternate ease-in-out; }
+  .ink-bird:nth-child(2) i { animation-delay: -380ms; }
+  .ink-bird:nth-child(3) i { animation-delay: -660ms; }
+  .ink-content { animation: ink-title-appear 670ms ease-out both; }
+}
+@keyframes ink-art-drift {
+  from { transform: scale(1.023) translate3d(0, 0, 0); }
+  to { transform: scale(1.064) translate3d(-.65%, .9%, 0); }
+}
+@keyframes ink-mist-cross {
+  from { transform: translate3d(16%, 7%, 0) scaleY(.83); opacity: .34; }
+  to { transform: translate3d(-21%, -8%, 0) scaleY(1.13); opacity: .78; }
+}
+@keyframes ink-mist-rise {
+  from { transform: translate3d(16%, 13%, 0); opacity: .42; }
+  to { transform: translate3d(-16%, -13%, 0); opacity: .85; }
+}
+@keyframes ink-leaf-drift {
+  0% { transform: translate3d(41px, -14px, 0) rotate(-25deg); opacity: 0; }
+  17% { opacity: .65; }
+  54% { transform: translate3d(-74px, 25px, 0) rotate(111deg); opacity: .76; }
+  81% { opacity: .5; }
+  100% { transform: translate3d(-168px, 81px, 0) rotate(228deg); opacity: 0; }
+}
+@keyframes ink-bird-flight {
+  0% { transform: translate3d(32px, 4px, 0) scale(var(--bird-size, .92)); opacity: 0; }
+  15%, 58% { opacity: .76; }
+  100% { transform: translate3d(-214px, -31px, 0) scale(var(--bird-size, .92)); opacity: 0; }
+}
+@keyframes ink-bird-wings { from { transform: scaleY(.32); } to { transform: scaleY(1.1); } }
+@keyframes ink-title-appear {
+  from { opacity: .32; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 .journey {
   padding: 18px 23px;
@@ -302,6 +442,9 @@ const promos = [
 @media (max-width: 560px) {
   .ink-banner { min-height: 228px; align-items: end; padding: 18px 13px; }
   .ink-art { object-position: 65% 42%; }
+  .ink-mist-near { inset-inline-start: 18%; }
+  .ink-leaf:nth-child(n+4) { display: none; }
+  .ink-bird { right: calc(var(--bird-right, 23%) - 18%); }
   .ink-banner::after { background: linear-gradient(90deg, #f4f0e5f5, #f4f0e5d4 38%, #f4f0e514 73%); }
   .ink-title-row { gap: 7px; }
   .ink-title-row h2 { font-size: clamp(37px, 11vw, 58px); }
@@ -324,7 +467,6 @@ const promos = [
   box-shadow: var(--shadow);
   position: sticky; top: 12px;
 }
-.rail-title { color: var(--faint); font-size: 10px; letter-spacing: .12em; padding: 4px 8px 7px; }
 .rail-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent;
@@ -359,11 +501,8 @@ const promos = [
   border: 1px solid var(--line);
   color: var(--tint);
 }
-.card-group { color: var(--muted); font-size: 10px; padding: 3px 8px; border-radius: 999px; background: var(--fill-2); border: 1px solid var(--line); }
+.card-arrow { color: var(--tint); font-size: 16px; }
 .card-title { margin-top: 6px; color: var(--text); font-size: 14.5px; font-weight: 650; }
-.card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.card-hint { color: color-mix(in srgb, var(--tint) 70%, var(--text)); font-size: 11.5px; font-weight: 700; }
-.card-tag { color: var(--faint); font-size: 10.5px; }
 
 .tint-blue, .tint-sky { --tint: var(--blue); }
 .tint-indigo, .tint-violet, .tint-fuchsia { --tint: var(--purple); }

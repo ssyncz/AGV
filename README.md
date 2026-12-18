@@ -73,6 +73,14 @@
 - 悬停节点显示“编号 · 名称”提示，贴边节点的提示会自动收进画布内。
 - 返回路径节点序列、分段距离、预计耗时、预计耗电和约束检查结果。
 
+### Unity 三维数字孪生（智能工厂风格）
+
+- 提供 **Windows 独立程序**（`unity_twin_build/AGVTwin.exe`，双击根目录 `启动AGV孪生.bat` 即可）和 **WebGL 前端嵌入** 两种形态；
+- 前端“调度执行 → 三维孪生”页面（`/#/twin`）内嵌 Unity WebGL 场景，与二维地图共享 `/api/v1/map/` 数据；
+- 画面采用明亮智能工厂风格：抛光地坪与行车通道、两侧高架货架与纸箱、自动化输送线与白色机械臂、后墙 KPI 大屏、载货圆角 AGV；
+- 三维画面底部提供 **TRANSPORT PLAYBACK** 回放栏：可切换工单、播放/暂停/继续/重播、切换 1x/2x/4x 倍速；播放时工单内多台 AGV 同时沿各自规划路线行驶，每台车送完货后继续沿导轨执行自己的下一顺位任务，全部完成后按道路图最短路返回待命点，不会直线穿越货架；
+- 详细说明见 [`unity_twin/README.md`](unity_twin/README.md)。
+
 ### 物件质量检测（视觉，任务 4 / 5）
 
 由 `ManufacturingVision` 应用实现，全部为 OpenCV 传统图像处理，不使用深度学习。
@@ -116,6 +124,7 @@
 | 后端 | Python 3.10+、Django 5.2、Django REST Framework |
 | 数据库 | MySQL 8.0 |
 | 前端 | Vue 3、Vite、原生 SVG 地图可视化 |
+| 三维孪生 | Unity 2020.1（Windows 独立 exe + WebGL 嵌入 Vue） |
 | 调度算法 | Dijkstra（含路径缓存）、综合成本选车、状态压缩动态规划（<=10 任务精确解）、最近邻 + 2-opt（大规模）、最优插入构造 + 变邻域下降（relocate/swap/or-opt/2-opt）、节点时间窗避碰 |
 | 物件质量检测 | OpenCV 4.11（Frangi 传统方法，默认）+ PyTorch 2.2（DeepCrack 监督分割，可选） |
 | 设备监测 | scikit-learn（StandardScaler + RandomForestClassifier） |

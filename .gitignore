@@ -58,3 +58,10 @@ datasets/auto/
 # 例外：缺陷检测权重随仓库分发（约 6 MB），clone 后开箱可演示
 !models/neu_yolo.pt
 !models/README.md
+
+# --- Unity WebGL 前端运行所需构建产物（上面的 build/ 规则会误伤 Unity 的 Build 目录） ---
+!frontend/public/unity-twin/Build/
+!frontend/public/unity-twin/Build/**
+
+# --- Unity Windows 独立构建产物（体积较大，可由 unity_twin 工程重新生成） ---
+unity_twin_build/
