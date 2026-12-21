@@ -6,6 +6,17 @@
 | --- | --- | --- | --- |
 | `online_retail_daily.csv` | 374 | 2010-12-01 ~ 2011-12-09 | 真实电商交易按天聚合的**订单量**，字段 `date, order_count` |
 | `store_item_sales_daily.csv` | 1,826 | 2013-01-01 ~ 2017-12-31 | 10 家门店和 50 个商品汇总的**每日销售件数**，沿用字段 `date, order_count` |
+| `olist_orders_daily.csv`（本地生成） | 546 | 2017-02-01 ~ 2018-07-31 | Olist 巴西电商平台的**每日下单数**，按下单时间统计唯一订单 |
+
+## Olist 日订单
+
+从 [Olist 原始发布页](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)或注明来源的 [GitHub 镜像](https://github.com/labzinho/dataset-olist)获取订单表。数据采用 CC BY-NC-SA 4.0。按 `order_purchase_timestamp` 的日期统计唯一 `order_id`，保留连续、相对稳定的完整月份。计数包含后来取消的订单，因为目标是当天下单量。日历内没有下单记录的日期记 0。
+
+```powershell
+python tools/build_public_datasets.py --olist "olist_orders_dataset.csv.gz"
+```
+
+生成文件在本地保留。预测页面可选择「Olist 真实日订单」，也可在预测 API 传入 `{"series":"olist_orders_daily","model":"auto","horizon":14}`，按项目现有的滚动窗口重新拟合四种候选模型。
 
 ## 数据来源与许可
 

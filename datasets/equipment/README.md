@@ -1,5 +1,13 @@
 # 设备状态监测数据集（任务 6）
 
+## Michigan SMART Lab 磨损二分类
+
+[CNC Mill Tool Wear](https://www.kaggle.com/datasets/shasun/tool-wear-detection-in-cnc-mill)包含 18 次蜡块铣削试验。试验级标签为 `worn` 或 `unworn`。训练基准只从每次试验前 64 个切削期读数提取主轴与进给轴电流、主轴功率的统计量。每轮留出同一组进给率和夹紧压力的所有试验，输出逻辑回归、LightGBM 和多数类基线的折外指标。该数据用于独立二分类评估，现有设备诊断继续使用各自传感器字段与标签完整的三态数据。
+
+```powershell
+python tools/benchmark_michigan_tool_wear.py "tool-wear-detection-in-cnc-mill.zip"
+```
+
 ## 文件
 
 | 文件 | 行数 | 说明 |

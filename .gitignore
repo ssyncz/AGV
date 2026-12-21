@@ -54,6 +54,7 @@ AGV (4).zip
 datasets/vision/deepcrack/
 datasets/vision/crazing_pseudo/
 datasets/auto/
+datasets/forecast/olist_orders_daily.csv
 
 # 例外：缺陷检测权重随仓库分发（约 6 MB），clone 后开箱可演示
 !models/neu_yolo.pt
