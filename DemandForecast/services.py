@@ -25,6 +25,7 @@ BACKTEST_FOLDS = 3
 MIN_TRAIN_POINTS = 20
 SYNTHETIC_SERIES = "synthetic"
 STORE_ITEM_SALES_SERIES = "store_item_sales_daily"
+OLIST_ORDERS_SERIES = "olist_orders_daily"
 
 
 LIGHTGBM_PARAM_CANDIDATES = (
@@ -71,11 +72,13 @@ SERIES_DIR = Path(__file__).resolve().parent.parent / "datasets" / "forecast"
 SERIES_SOURCES = {
     "online_retail_daily": "UCI Online Retail 真实交易按天聚合（2010-12 ~ 2011-12，541,909 条交易）",
     STORE_ITEM_SALES_SERIES: "2013–2017 年，10 家门店、50 个商品的每日总销量，单位为件",
+    OLIST_ORDERS_SERIES: "Olist 巴西电商平台的每日下单数，2017-02 至 2018-07",
 }
 SERIES_LABELS = {
     SYNTHETIC_SERIES: "内置合成订单",
     "online_retail_daily": "Online Retail 真实日订单",
     STORE_ITEM_SALES_SERIES: "门店商品日销量",
+    OLIST_ORDERS_SERIES: "Olist 真实日订单",
 }
 
 # ---- 列名别名：兼容老师给的 date/store/item/sales 格式 ----

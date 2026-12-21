@@ -174,6 +174,42 @@ def build_online_retail(
 
 
 # --------------------------------------------------------------------------
+# Olist -> datasets/forecast/olist_orders_daily.csv
+# --------------------------------------------------------------------------
+def build_olist(orders_path: Path, out_dir: Path) -> Path:
+    """统计巴西 Olist 平台每天新下单的去重订单数。"""
+    columns = ["order_id", "order_purchase_timestamp"]
+    if orders_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(orders_path) as archive:
+            member = next(
+                (name for name in archive.namelist()
+                 if Path(name).name == "olist_orders_dataset.csv"),
+                None,
+            )
+            if member is None:
+                raise ValueError("Olist 压缩包中未找到 olist_orders_dataset.csv")
+            with archive.open(member) as source:
+                orders = pd.read_csv(source, usecols=columns)
+    else:
+        orders = pd.read_csv(orders_path, usecols=columns)
+
+    orders["date"] = pd.to_datetime(orders["order_purchase_timestamp"], errors="raise").dt.normalize()
+    if orders[["order_id", "date"]].isna().any().any() or orders["order_id"].duplicated().any():
+        raise ValueError("Olist 订单表存在缺失日期、缺失编号或重复订单")
+
+    # 选取平台日订单覆盖稳定的完整月份，避开数据起末端的稀疏月份。
+    calendar = pd.date_range("2017-02-01", "2018-07-31", name="date")
+    if orders["date"].min() > calendar[0] or orders["date"].max() < calendar[-1]:
+        raise ValueError("Olist 订单表未覆盖预定日期范围")
+    counts = orders.groupby("date").size().reindex(calendar, fill_value=0)
+    daily = counts.rename("order_count").reset_index()
+    destination = out_dir / "olist_orders_daily.csv"
+    daily.to_csv(destination, index=False, date_format="%Y-%m-%d", encoding="utf-8")
+    print(f"[Olist] 写出 {destination}，{len(daily)} 天，{counts.sum()} 单")
+    return destination
+
+
+# --------------------------------------------------------------------------
 # 3) M3 表格 -> datasets/m3/*.csv（横截面，仅最近 3 个月，不能做时间序列）
 # --------------------------------------------------------------------------
 def _find_header_rows(raw: pd.DataFrame) -> tuple[int, int]:
@@ -289,6 +325,7 @@ def main() -> None:
     parser.add_argument("--ai4i", help="ai4i+2020+*.zip 或 ai4i2020.csv 路径")
     parser.add_argument("--retail", help="online+retail.zip 或 Online Retail.xlsx 路径")
     parser.add_argument("--store-item-sales", help="含 date、store、item、sales 的商品销售 CSV")
+    parser.add_argument("--olist", help="Olist 订单 CSV、CSV.GZ 或包含订单表的 ZIP 路径")
     parser.add_argument("--m3", help="数据.zip（Census M3 表格）路径")
     parser.add_argument("--out", default=str(DATASETS_DIR), help="输出目录（默认 datasets/）")
     args = parser.parse_args()
@@ -306,9 +343,11 @@ def main() -> None:
         build_online_retail(Path(args.retail), forecast_dir)
     if args.store_item_sales:
         build_store_item_sales(Path(args.store_item_sales), forecast_dir)
+    if args.olist:
+        build_olist(Path(args.olist), forecast_dir)
     if args.m3:
         build_m3(Path(args.m3), m3_dir)
-    if not any((args.ai4i, args.retail, args.store_item_sales, args.m3)):
+    if not any((args.ai4i, args.retail, args.store_item_sales, args.olist, args.m3)):
         parser.print_help()
 
 
