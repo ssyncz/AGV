@@ -75,7 +75,7 @@ def _normalize_routes(raw_routes, payload: dict) -> list[dict]:
                 {
                     "pickup_node_id": pickup_id,
                     "dropoff_node_id": dropoff_id,
-                    "cargo_name": payload.get("cargo_name") or "预测订单货物",
+                    "cargo_name": payload.get("cargo_name") or "刀具",
                     "cargo_weight": payload.get("cargo_weight", 30),
                     "priority": payload.get("priority", 2),
                     "share": 1,
@@ -99,7 +99,7 @@ def _normalize_routes(raw_routes, payload: dict) -> list[dict]:
                 {
                     "pickup_node_id": pickups[index].id,
                     "dropoff_node_id": dropoffs[index].id,
-                    "cargo_name": payload.get("cargo_name") or "预测订单货物",
+                    "cargo_name": payload.get("cargo_name") or "刀具",
                     "cargo_weight": payload.get("cargo_weight", 30),
                     "priority": payload.get("priority", 2),
                     "share": 1,
@@ -130,7 +130,7 @@ def _normalize_routes(raw_routes, payload: dict) -> list[dict]:
                 f"routes[{index}] 的重量、优先级或 share 格式错误。"
             ) from exc
         if weight <= 0:
-            raise ProductionPlanningError("货物重量必须大于 0。")
+            raise ProductionPlanningError("刀具重量必须大于 0。")
         if priority not in {1, 2, 3, 4}:
             raise ProductionPlanningError("优先级必须是 1、2、3 或 4。")
         if share <= 0 or not math.isfinite(share):
@@ -140,7 +140,7 @@ def _normalize_routes(raw_routes, payload: dict) -> list[dict]:
                 "pickup_node_id": pickup_id,
                 "dropoff_node_id": dropoff_id,
                 "cargo_name": str(
-                    route.get("cargo_name") or payload.get("cargo_name") or "预测订单货物"
+                    route.get("cargo_name") or payload.get("cargo_name") or "刀具"
                 )[:64],
                 "cargo_weight": weight,
                 "priority": priority,
@@ -184,7 +184,7 @@ def generate_production_plan(
     """把一条预测记录转换为可调度的生产计划与运输任务。
 
     预测序列会按原间隔映射到 planning_start_date 起的连续计划期，避免历史演示数据
-    直接生成已经过期的生产交期。订单量按累计取整分配，避免逐日四舍五入造成总量漂移。
+    直接生成已经过期的生产交期。刀具订单量按累计取整分配，避免逐日四舍五入造成总量漂移。
     """
     try:
         forecast_run_id = int(payload.get("forecast_run_id"))
@@ -231,10 +231,10 @@ def generate_production_plan(
             order_count = float(item.get("order_count", 0))
         except (TypeError, ValueError) as exc:
             raise ProductionPlanningError(
-                f"第 {index + 1} 期预测订单量不是有效数字。"
+                f"第 {index + 1} 期预测刀具订单量不是有效数字。"
             ) from exc
         if not math.isfinite(order_count):
-            raise ProductionPlanningError(f"第 {index + 1} 期预测订单量不是有限数字。")
+            raise ProductionPlanningError(f"第 {index + 1} 期预测刀具订单量不是有限数字。")
         parsed_orders.append(max(0.0, order_count))
 
     raw_total = sum(parsed_orders)
@@ -269,7 +269,7 @@ def generate_production_plan(
 
     planning_end = allocations[-1]["demand_day"]
     plan_no = f"PP-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
-    name = str(payload.get("name") or f"需求预测计划 {forecast_run_id}")[:128]
+    name = str(payload.get("name") or f"刀具需求预测计划 {forecast_run_id}")[:128]
 
     with transaction.atomic():
         plan = ProductionPlan.objects.create(

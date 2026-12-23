@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""调度算法基准：基线（按优先级最早完成）vs 最优插入 + 变邻域下降（VND）
+"""调度算法基准：基线（按优先级最早完成）vs Regret 插入 + ALNS + 变邻域下降（VND）
 
 算例说明
 --------
@@ -230,7 +230,7 @@ def main():
 
     rows = [
         run_once("基线：按优先级取最早完成", build_baseline_solution, tasks, agvs, router, now, None),
-        run_once("优化：最优插入 + VND", optimize_multi_solution, tasks, agvs, router, now, None),
+        run_once("优化：Regret插入 + ALNS + VND", optimize_multi_solution, tasks, agvs, router, now, None),
     ]
 
     print("\n" + "=" * 78)
@@ -258,7 +258,7 @@ def main():
     print(f"\n已保存：{path}")
     print("\n报告写法示例：")
     print(f"  在 {meta.get('customers')} 个客户 / {meta.get('agvs')} 台 AGV 的 Solomon 风格算例上，"
-          f"最优插入 + 变邻域下降相对基线将目标值降低 {imp:.1f}%，求解时间 {opt['耗时(s)']} s。")
+          f"Regret 插入 + ALNS + 变邻域下降相对基线将目标值降低 {imp:.1f}%，求解时间 {opt['耗时(s)']} s。")
 
 
 if __name__ == "__main__":

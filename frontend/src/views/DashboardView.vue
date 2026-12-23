@@ -137,7 +137,7 @@ function formatTime(value) {
       <div class="panel-body">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>任务编号</th><th>货物</th><th>取货点</th><th>放货点</th><th>执行 AGV</th><th>优先级</th><th>状态</th><th>创建时间</th></tr></thead>
+            <thead><tr><th>任务编号</th><th>刀具</th><th>取货点</th><th>放货点</th><th>执行 AGV</th><th>优先级</th><th>状态</th><th>创建时间</th></tr></thead>
             <tbody>
               <tr v-for="task in recentTasks" :key="task.id">
                 <td class="mono cell-main">{{ task.task_no }}</td>

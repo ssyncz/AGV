@@ -126,6 +126,8 @@ def create_change_task(tool: Tool, *, actor: str = "system", notes: str = "", wo
     )
     record = ToolChangeRecord.objects.create(
         equipment=equipment,
+        work_order=work_order,
+        change_task=task,
         old_tool=tool,
         new_tool=replacement,
         old_wear=tool.wear_ratio,
@@ -214,8 +216,9 @@ def create_return_task(record: ToolChangeRecord, *, actor: str = "system") -> "o
         status=TransportTask.Status.PENDING,
         notes=f"旧刀回收：{record.old_tool.code} → {crib_code}（磨损 {record.old_wear:.0%}）",
     )
+    record.return_task = task
     record.return_task_no = task.task_no
-    record.save(update_fields=["return_task_no"])
+    record.save(update_fields=["return_task", "return_task_no"])
     return task
 
 

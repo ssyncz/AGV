@@ -2,14 +2,15 @@
 import InkMetric from '../components/InkMetric.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
-import ActionMenu from '../components/ActionMenu.vue'
 import DecisionFlow from '../components/DecisionFlow.vue'
 
-const emit = defineEmits(['notify'])
+const props = defineProps({ focus: { type: String, default: '' } })
+const emit = defineEmits(['notify', 'refresh'])
 const router = useRouter()
+const isToolOnly = computed(() => props.focus === 'tools')
 
 const FEATURES = [
   { key: 'temperature_c', label: '温度 ℃', threshold: 74, color: 'var(--amber)' },
@@ -29,20 +30,35 @@ const tools = ref([])
 const nextTaskMinutes = ref(90)
 const toolAdvice = ref(null)
 const lastToolTask = ref(null)
+const lastChangeRecord = ref(null)
+const inMachineTools = computed(() => tools.value.filter(
+  (tool) => Boolean(tool.equipment_code) && !['changed', 'retired'].includes(tool.status),
+))
+
 const sortedTools = computed(() => {
-  const rank = (tool) => (tool.status === 'in_use' ? 0 : tool.status === 'pending_change' ? 1 : 2)
-  return [...tools.value].sort((a, b) => rank(a) - rank(b) || String(a.code).localeCompare(String(b.code)))
+  const rank = (tool) => (tool.status === 'pending_change' ? 0 : 1)
+  return [...inMachineTools.value].sort((a, b) => rank(a) - rank(b) || String(a.code).localeCompare(String(b.code)))
 })
 
-const machineSummary = computed(() => {
-  const ids = (item) => item.status === 'in_use' && item.equipment_code
-  const onMachine = tools.value.filter(ids)
-  const offMachine = tools.value.filter((item) => ['changed', 'retired'].includes(item.status))
-  return { onMachine, offMachine }
-})
+const machineSummary = computed(() => ({
+  onMachine: inMachineTools.value,
+  offMachine: [],
+}))
 
 function isOffMachine(tool) {
   return ['changed', 'retired'].includes(tool.status)
+}
+
+function isSpareTool(tool) {
+  return tool.status === 'in_use' && !tool.equipment_code
+}
+
+function toolStatusLabel(tool) {
+  return isSpareTool(tool) ? '库存备用' : tool.status_display
+}
+
+function toolStatusKey(tool) {
+  return isSpareTool(tool) ? 'pending' : tool.status
 }
 
 const toolRecords = ref([])
@@ -61,6 +77,9 @@ async function loadActiveOrders() {
     const orders = await api.workOrders()
     activeOrders.value = (orders || []).filter((order) =>
       ['released', 'in_progress', 'quality_check'].includes(order.status))
+    if (!linkWorkOrderId.value && activeOrders.value.length) {
+      linkWorkOrderId.value = String(activeOrders.value[0].id)
+    }
   } catch {
     activeOrders.value = []
   }
@@ -73,6 +92,7 @@ async function createReturnTask(record) {
     lastReturnTask.value = data.task
     notify(`已生成旧刀回收任务 ${data.task.task_no}，去调度中心派车`)
     await loadToolRecords()
+    emit('refresh')
   } catch (err) {
     notify(err.message, 'error')
   } finally {
@@ -92,25 +112,36 @@ async function loadTools() {
   }
 }
 
-// 每把刀只露一个主按钮：待换→换刀完成；超阈值→生成配送任务；其余→换刀建议
+function pendingChangeFor(tool) {
+  return toolRecords.value.find((record) => record.old_tool === tool.id && record.status === 'pending') || null
+}
+
+function changeTaskReady(tool) {
+  const record = pendingChangeFor(tool)
+  return !record?.change_task || record.change_task_status === 'completed'
+}
+
+// 每把刀只露一个主按钮：待换且配送完成→换刀完成；配送未完成→查看任务；超阈值→生成配送任务；其余→换刀建议
 function toolPrimary(tool) {
   if (['changed', 'retired'].includes(tool.status)) return null
-  if (tool.status === 'pending_change') return { key: 'change', label: '换刀完成' }
+  if (isSpareTool(tool)) return { key: 'advice', label: '检查备用刀' }
+  if (tool.status === 'pending_change') {
+    if (!changeTaskReady(tool)) return { key: 'wait-task', label: '查看新刀配送任务' }
+    return { key: 'change', label: '换刀完成' }
+  }
   if (tool.wear_alert) return { key: 'dispatch', label: '生成配送任务' }
   return { key: 'advice', label: '换刀建议' }
 }
 
 function toolMenu(tool) {
-  const items = []
-  if (!toolPrimary(tool)) return items
-  if (toolPrimary(tool).key !== 'advice') items.push({ key: 'advice', label: '查看换刀建议' })
-  if (tool.status === 'pending_change') items.push({ key: 'change', label: '换刀完成' })
-  return items
+  const primary = toolPrimary(tool)
+  if (!primary || primary.key === 'advice') return []
+  return [{ key: 'advice', label: '查看换刀建议' }]
 }
 
 // 只要不是在待换状态，「生成配送任务」都直接露出来，不用翻菜单
 function showDispatch(tool) {
-  if (!toolPrimary(tool)) return false
+  if (!toolPrimary(tool) || isSpareTool(tool)) return false
   return tool.status !== 'pending_change' && toolPrimary(tool).key !== 'dispatch'
 }
 
@@ -124,18 +155,26 @@ async function runToolAction(tool, key) {
     } else if (key === 'dispatch') {
       const data = await api.toolDispatch(tool.id, linkWorkOrderId.value || null)
       lastToolTask.value = data.task
+      lastChangeRecord.value = null
       toolAdvice.value = null
       notify(`已生成新刀配送任务 ${data.task.task_no}，去「调度中心」派车`)
       await Promise.all([loadTools(), loadToolRecords()])
+      emit('refresh')
     } else if (key === 'change') {
+      if (!changeTaskReady(tool)) {
+        notify('新刀配送任务尚未完成，请先在运输任务中完成配送，再执行换刀。', 'error')
+        return
+      }
       const data = await api.toolChange(tool.id)
       toolAdvice.value = null
       lastToolTask.value = null
       const record = data.record
+      lastChangeRecord.value = record
       notify(record
         ? `换刀完成：${record.old_tool_code} 已换下，${record.new_tool_code} 已装上`
         : '换刀完成：磨损与寿命已复位')
       await Promise.all([loadTools(), loadToolRecords()])
+      emit('refresh')
     }
   } catch (err) {
     notify(err.message, 'error')
@@ -144,7 +183,7 @@ async function runToolAction(tool, key) {
   }
 }
 
-const subTab = ref('diagnose')
+const subTab = ref(isToolOnly.value ? 'tools' : 'diagnose')
 const sourceKind = ref('dataset')
 const scenario = ref('worn')
 const equipmentCode = ref('CNC-01')
@@ -227,18 +266,24 @@ const lineChart = computed(() => {
   const xAt = (index) => plotLeft + (index / (values.length - 1)) * (plotRight - plotLeft)
   const yAt = (value) => plotBottom - ((value - chartMin) / (chartMax - chartMin)) * (plotBottom - plotTop)
   const pointList = values.map((value, index) => `${xAt(index).toFixed(2)},${yAt(value).toFixed(2)}`)
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-    y: plotTop + ratio * (plotBottom - plotTop),
-    value: chartMax - ratio * (chartMax - chartMin),
-  }))
-  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-    const index = Math.round(ratio * (values.length - 1))
+  const yTickCount = 7
+  const ticks = Array.from({ length: yTickCount }, (_, index) => {
+    const ratio = index / (yTickCount - 1)
     return {
-      x: xAt(index),
-      label: formatSampleTime(rows[index]?.timestamp, index, values.length),
-      title: rows[index]?.timestamp || `第 ${index + 1} 个采样点`,
+      y: plotTop + ratio * (plotBottom - plotTop),
+      value: chartMax - ratio * (chartMax - chartMin),
     }
   })
+  const xTickCount = Math.min(9, values.length)
+  const xTickIndexes = Array.from({ length: xTickCount }, (_, index) =>
+    Math.round((index / (xTickCount - 1)) * (values.length - 1)),
+  )
+  const xTicks = [...new Set(xTickIndexes)].map((index) => ({
+    x: xAt(index),
+    index,
+    label: formatSampleTime(rows[index]?.timestamp, index, values.length),
+    title: rows[index]?.timestamp || `第 ${index + 1} 个采样点`,
+  }))
   const threshold = Number(feature.value.threshold)
   const thresholdY = Number.isFinite(threshold) && threshold >= chartMin && threshold <= chartMax
     ? yAt(threshold)
@@ -331,6 +376,11 @@ async function loadRecords() {
 async function loadWorkOrders() {
   try {
     workOrders.value = await api.workOrders()
+    const wanted = String(route.query.work_order || '')
+    if (wanted) {
+      selectedWorkOrderId.value = wanted
+      linkWorkOrderId.value = wanted
+    }
   } catch {
     workOrders.value = []
   }
@@ -390,22 +440,91 @@ function openRecords() {
 
 const route = useRoute()
 const diagnosisResultPage = computed(() => subTab.value === 'diagnose' && route.query.step === 'result')
+const pageTitle = computed(() => {
+  if (isToolOnly.value || subTab.value === 'tools') return '换刀执行与记录'
+  if (subTab.value === 'records') return '设备诊断记录'
+  return diagnosisResultPage.value ? '设备诊断结果' : '设备状态监测'
+})
 
+const workflowNext = computed(() => {
+  if (subTab.value !== 'tools') {
+    return {
+      to: '/tool-change',
+      label: '换刀建议',
+      hint: '完成设备监测后，依据刀具磨损率与剩余寿命进入换刀建议。',
+    }
+  }
+  const pendingRecord = toolRecords.value.find((record) => record.status === 'pending')
+  if (pendingRecord?.change_task_status === 'pending') {
+    return {
+      to: { path: '/dispatch', query: { scope: 'tool' } },
+      label: '去调度派车',
+      hint: `新刀配送任务 ${pendingRecord.change_task_no || ''} 已生成，下一步进入 AGV 调度分配车辆与路线。`,
+    }
+  }
+  if (['assigned', 'in_progress'].includes(pendingRecord?.change_task_status)) {
+    return {
+      to: { path: '/tasks', query: { scope: 'tool' } },
+      label: '执行新刀配送',
+      hint: `新刀配送任务 ${pendingRecord.change_task_no || ''} 已派车，请在运输任务中开始并完成配送。`,
+    }
+  }
+  if (pendingRecord) {
+    return {
+      to: null,
+      label: '',
+      hint: '新刀已送达，点击待换刀具卡片上的“换刀完成”。',
+    }
+  }
+  const returnPending = toolRecords.value.find((record) => record.return_task_status === 'pending')
+  if (returnPending) {
+    return {
+      to: { path: '/dispatch', query: { scope: 'tool' } },
+      label: '去调度派车',
+      hint: `旧刀回收任务 ${returnPending.return_task_no || ''} 已生成，下一步进入 AGV 调度。`,
+    }
+  }
+  const movingReturn = toolRecords.value.find((record) => ['assigned', 'in_progress'].includes(record.return_task_status))
+  if (movingReturn) {
+    return {
+      to: { path: '/tasks', query: { scope: 'tool' } },
+      label: '执行旧刀回收',
+      hint: `旧刀回收任务 ${movingReturn.return_task_no || ''} 已派车，请在运输任务中执行。`,
+    }
+  }
+  const awaitingReturn = toolRecords.value.find((record) => record.status === 'done' && !record.return_task)
+  if (awaitingReturn) {
+    return {
+      to: null,
+      label: '',
+      hint: '换刀已完成，请在下方换刀记录中点击“生成回收任务”。',
+    }
+  }
+  return {
+    to: '/tool-archive',
+    label: '换刀档案',
+    hint: '在刀具档案中追溯换刀记录、配送任务与旧刀回收任务。',
+  }
+})
 function openDiagnosis() {
   subTab.value = 'diagnose'
   router.push({ path: '/equipment' })
 }
 
-function loadToolsView() {
+async function loadToolsView() {
   subTab.value = 'tools'
-  loadTools()
-  loadToolRecords()
-  loadActiveOrders()
+  await Promise.all([loadTools(), loadToolRecords(), loadActiveOrders()])
+  const wantedOrder = String(route.query.work_order || '')
+  if (wantedOrder) linkWorkOrderId.value = wantedOrder
+  const wanted = String(route.query.tool || '')
+  if (wanted) {
+    const target = tools.value.find((tool) => String(tool.id) === wanted || tool.code === wanted)
+    if (target) await runToolAction(target, 'advice')
+  }
 }
 
 function openTools() {
-  loadToolsView()
-  router.push({ path: '/equipment', query: { tab: 'tools' } })
+  router.push({ path: '/tool-change', query: route.query.work_order ? { work_order: route.query.work_order } : {} })
 }
 
 async function viewRecord(record) {
@@ -423,14 +542,37 @@ async function viewRecord(record) {
   }
 }
 
-// 深链接：/equipment?tab=tools 直达刀具与换刀
-if (route.query.tab === 'tools') {
-  loadToolsView()
-} else if (route.query.tab === 'records') {
-  loadRecordsView()
-}
+// 旧链接 /equipment?tab=tools 会自动跳转到独立换刀页面
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (isToolOnly.value) return
+    if (tab === 'tools') {
+      router.replace({ path: '/tool-change', query: route.query })
+    } else if (tab === 'records') loadRecordsView()
+    else if (tab !== undefined) {
+      subTab.value = 'diagnose'
+      loadOverview()
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => route.query.work_order,
+  (workOrderId) => {
+    if (!workOrderId) return
+    selectedWorkOrderId.value = String(workOrderId)
+    linkWorkOrderId.value = String(workOrderId)
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
+  if (isToolOnly.value) {
+    loadToolsView()
+    return
+  }
   loadOverview()
   loadDatasetCompare()
   loadWorkOrders()
@@ -442,20 +584,28 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="panel">
-    <div class="panel-head">
+  <div class="workflow-page">
+<section class="panel">
+      <div class="panel-head">
       <div>
-        <div class="panel-title">{{ diagnosisResultPage ? '设备诊断结果' : '设备状态监测' }}</div>
+        <div class="panel-title">{{ pageTitle }}</div>
       </div>
       <div class="toolbar-right">
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'diagnose' }" @click="openDiagnosis">在线诊断</button>
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRecords">诊断记录</button>
-        <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'tools' }" @click="openTools">刀具与换刀</button>
+        <template v-if="isToolOnly">
+          <RouterLink class="btn btn-sm" to="/equipment">设备监测</RouterLink>
+          <RouterLink class="btn btn-sm" to="/tool-archive">查看刀具档案</RouterLink>
+          <button class="btn btn-sm" :disabled="Boolean(toolBusy)" @click="loadToolsView">刷新</button>
+        </template>
+        <template v-else>
+          <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'diagnose' }" @click="openDiagnosis">在线诊断</button>
+          <button class="btn btn-sm" :class="{ 'btn-primary': subTab === 'records' }" @click="openRecords">诊断记录</button>
+          <RouterLink class="btn btn-sm" :to="{ path: '/tool-change', query: route.query.work_order ? { work_order: route.query.work_order } : {} }">换刀建议</RouterLink>
+        </template>
       </div>
     </div>
 
-    <div class="panel-body">
-      <div v-if="!diagnosisResultPage" class="grid stats-grid">
+      <div class="panel-body">
+        <div v-if="subTab === 'diagnose' && !diagnosisResultPage" class="grid stats-grid">
         <InkMetric class="mini-stat panel" label="累计诊断" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
         <InkMetric class="mini-stat panel" label="平均置信度" icon="lens" tone="violet"><strong>{{ ((overview.average_confidence || 0) * 100).toFixed(1) }}%</strong></InkMetric>
         <InkMetric class="mini-stat panel" label="模型准确率" icon="dart" tone="jade"><strong>{{ ((overview.model_metrics?.accuracy || 0) * 100).toFixed(1) }}%</strong></InkMetric>
@@ -463,7 +613,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 训练数据集对比：ai4i（46 条 worn）vs NASA 铣削（760 条 worn） -->
-      <section v-if="!diagnosisResultPage" class="panel mt-16">
+      <section v-if="subTab === 'diagnose' && !diagnosisResultPage" class="panel mt-16">
         <div class="panel-head">
           <div>
             <div class="panel-title">训练数据集对比（worn 类效果）</div>
@@ -660,7 +810,7 @@ onUnmounted(() => {
                     text-anchor="middle"
                     :transform="`rotate(-90 18 ${(lineChart.plotTop + lineChart.plotBottom) / 2})`"
                   >{{ feature.label }}</text>
-                  <g v-for="tick in lineChart.xTicks" :key="tick.x">
+                  <g v-for="tick in lineChart.xTicks" :key="tick.index">
                     <line :x1="tick.x" :x2="tick.x" :y1="lineChart.plotBottom" :y2="lineChart.plotBottom + 5" class="equipment-axis-line" />
                     <text :x="tick.x" :y="lineChart.plotBottom + 20" text-anchor="middle" class="equipment-chart-tick">
                       <title>{{ tick.title }}</title>{{ tick.label }}
@@ -695,31 +845,9 @@ onUnmounted(() => {
       <div v-else-if="subTab === 'tools'" class="mt-16">
         <div class="section-toolbar toolbar-bar">
           <div class="toolbar-right">
-            <label class="inline-field">
-              下一单需求
-              <input v-model.number="nextTaskMinutes" class="input input-sm" type="number" min="10" step="10" />
-              分钟
-            </label>
-            <label class="inline-field">
-              关联工单
-              <select v-model="linkWorkOrderId" class="select select-sm">
-                <option value="">不关联</option>
-                <option v-for="order in activeOrders" :key="order.id" :value="order.id">{{ order.order_no }}</option>
-              </select>
-            </label>
+            <RouterLink class="btn btn-sm" to="/tool-archive">查看刀具档案</RouterLink>
             <button class="btn btn-sm" :disabled="toolBusy" @click="loadTools">刷新刀具</button>
           </div>
-        </div>
-
-        <div class="tool-summary mt-12">
-          <span v-if="machineSummary.onMachine.length">
-            在机：<strong v-for="tool in machineSummary.onMachine" :key="tool.id" class="mono">{{ tool.code }}</strong>
-            <span class="muted">（{{ machineSummary.onMachine.map((item) => item.equipment_code).join('、') }}）</span>
-          </span>
-          <span v-if="machineSummary.offMachine.length" class="muted">
-            已换下：<span class="mono">{{ machineSummary.offMachine.map((item) => item.code).join('、') }}</span>
-            （等待回收/刃磨）
-          </span>
         </div>
 
         <div class="grid tool-grid mt-12">
@@ -729,7 +857,7 @@ onUnmounted(() => {
                 <div class="cell-main mono">{{ tool.code }}</div>
                 <div class="cell-sub">{{ tool.name || '未命名刀具' }} · {{ tool.equipment_code || '未装夹' }}</div>
               </div>
-              <StatusBadge :status="tool.wear_alert ? 'worn' : tool.status" :label="tool.status_display" />
+              <StatusBadge :status="tool.wear_alert ? 'worn' : toolStatusKey(tool)" :label="toolStatusLabel(tool)" />
             </div>
             <div class="tool-wear">
               <div class="tool-wear-labels">
@@ -750,7 +878,11 @@ onUnmounted(() => {
               已下机，磨损 {{ (tool.wear_ratio * 100).toFixed(0) }}% 已归档 · 去向见换刀记录
             </div>
             <div v-else class="action-bar mt-12">
-              <button v-if="toolPrimary(tool)" class="btn btn-sm btn-primary"
+              <RouterLink v-if="toolPrimary(tool)?.key === 'wait-task'" class="btn btn-sm btn-primary"
+                          :to="{ path: '/tasks', query: pendingChangeFor(tool)?.change_task ? { task: pendingChangeFor(tool).change_task } : { scope: 'tool' } }">
+                {{ toolPrimary(tool).label }}
+              </RouterLink>
+              <button v-else-if="toolPrimary(tool)" class="btn btn-sm btn-primary"
                       :disabled="Boolean(toolBusy)"
                       @click="runToolAction(tool, toolPrimary(tool).key)">
                 {{ toolBusy === `${tool.id}-${toolPrimary(tool).key}` ? '处理中...' : toolPrimary(tool).label }}
@@ -760,10 +892,14 @@ onUnmounted(() => {
                       @click="runToolAction(tool, 'dispatch')">
                 {{ toolBusy === `${tool.id}-dispatch` ? '生成中...' : '生成配送任务' }}
               </button>
-              <ActionMenu :items="toolMenu(tool)" @select="runToolAction(tool, $event)" />
+              <button v-for="item in toolMenu(tool)" :key="item.key" class="btn btn-sm"
+                      :disabled="Boolean(toolBusy)"
+                      @click="runToolAction(tool, item.key)">
+                {{ toolBusy === `${tool.id}-${item.key}` ? '处理中...' : item.label }}
+              </button>
             </div>
           </article>
-          <InkEmptyState v-if="!tools.length" image="inspection" title="暂无刀具档案" />
+          <InkEmptyState v-if="!sortedTools.length" image="inspection" title="暂无在机刀具" />
         </div>
 
         <section v-if="toolAdvice" class="panel mt-16">
@@ -791,7 +927,7 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section v-if="toolRecords.length" class="panel mt-16">
+        <section v-if="toolRecords.length" id="tool-records" class="panel mt-16">
           <div class="panel-head">
             <div>
               <div class="panel-title">换刀记录</div>
@@ -815,16 +951,24 @@ onUnmounted(() => {
                     <td>{{ (record.old_wear * 100).toFixed(0) }}%</td>
                     <td><StatusBadge :status="record.status" :label="record.status_display" /></td>
                     <td>{{ record.operator || '--' }}</td>
-                    <td class="mono small">{{ record.change_task_no || '--' }}</td>
-                    <td class="mono small">{{ record.return_task_no || '--' }}</td>
+                    <td class="mono small">
+                      <RouterLink v-if="record.change_task_no" class="link-btn" :to="{ path: '/tool-archive', query: { task: record.change_task_no } }">{{ record.change_task_no }}</RouterLink>
+                      <span v-else>--</span>
+                    </td>
+                    <td class="mono small">
+                      <RouterLink v-if="record.return_task_no" class="link-btn" :to="{ path: '/tool-archive', query: { task: record.return_task_no } }">{{ record.return_task_no }}</RouterLink>
+                      <span v-else>--</span>
+                    </td>
                     <td>
-                      <button v-if="record.status === 'done' && !record.return_task_no"
-                              class="btn btn-sm"
-                              :disabled="Boolean(toolBusy)"
-                              @click="createReturnTask(record)">
-                        {{ toolBusy === `return-${record.id}` ? '生成中...' : '生成回收任务' }}
-                      </button>
-                      <span v-else class="muted small">--</span>
+                      <div class="action-bar">
+                        <button v-if="record.status === 'done' && !record.return_task_no"
+                                class="btn btn-sm"
+                                :disabled="Boolean(toolBusy)"
+                                @click="createReturnTask(record)">
+                          {{ toolBusy === `return-${record.id}` ? '生成中...' : '生成回收任务' }}
+                        </button>
+                        <RouterLink class="btn btn-sm" :to="{ path: '/tool-archive', query: { task: record.change_task_no || record.return_task_no || '' } }">查看换刀档案</RouterLink>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
@@ -835,13 +979,25 @@ onUnmounted(() => {
 
         <div v-if="lastReturnTask" class="notice success mt-12">
           已生成旧刀回收任务 <strong class="mono">{{ lastReturnTask.task_no }}</strong>
-          （{{ lastReturnTask.pickup_node_detail?.code }} → {{ lastReturnTask.dropoff_node_detail?.code }}），
-          去 <RouterLink class="link-btn" to="/dispatch">调度中心</RouterLink> 派车
+          （{{ lastReturnTask.pickup_node_detail?.code }} → {{ lastReturnTask.dropoff_node_detail?.code }}）。
+          <RouterLink class="link-btn" :to="{ path: '/tasks', query: { task: lastReturnTask.id } }">查看回收任务</RouterLink>
+          <RouterLink class="link-btn" :to="{ path: '/tool-archive', query: { task: lastReturnTask.task_no } }">换刀档案</RouterLink>
+          <RouterLink class="link-btn" :to="{ path: '/dispatch', query: { scope: 'tool' } }">去调度中心</RouterLink>
+          <RouterLink class="link-btn" to="/twin">三维地图</RouterLink>
+        </div>
+
+        <div v-if="lastChangeRecord" class="notice success mt-12">
+          换刀完成：<strong class="mono">{{ lastChangeRecord.old_tool_code }}</strong> 已换下，
+          <strong class="mono">{{ lastChangeRecord.new_tool_code }}</strong> 已装上。下一步请在下方换刀记录中生成旧刀回收任务。
+          <RouterLink class="link-btn" :to="{ path: '/tool-archive', query: { task: lastChangeRecord.change_task_no || lastChangeRecord.return_task_no || '' } }">查看换刀档案</RouterLink>
         </div>
 
         <div v-if="lastToolTask" class="notice success mt-12">
-          已生成配送任务 <strong class="mono">{{ lastToolTask.task_no }}</strong>（{{ lastToolTask.pickup_node_detail?.code }} → {{ lastToolTask.dropoff_node_detail?.code }}），
-          去 <RouterLink class="link-btn" to="/dispatch">调度中心</RouterLink> 勾选它派车
+          已生成新刀配送任务 <strong class="mono">{{ lastToolTask.task_no }}</strong>（{{ lastToolTask.pickup_node_detail?.code }} → {{ lastToolTask.dropoff_node_detail?.code }}）。
+          <RouterLink class="link-btn" :to="{ path: '/tasks', query: { task: lastToolTask.id } }">查看配送任务</RouterLink>
+          <RouterLink class="link-btn" :to="{ path: '/tool-archive', query: { task: lastToolTask.task_no } }">换刀档案</RouterLink>
+          <RouterLink class="link-btn" :to="{ path: '/dispatch', query: { scope: 'tool' } }">去调度中心</RouterLink>
+          <RouterLink class="link-btn" to="/twin">三维地图</RouterLink>
         </div>
       </div>
 
@@ -871,11 +1027,14 @@ onUnmounted(() => {
           </table>
         </div>
       </div>
-    </div>
-  </section>
+      </div>
+    </section>
+  </div>
 </template>
 
 <style scoped>
+.workflow-page { display: grid; gap: 14px; }
+.workflow-page > .tool-flow { margin-bottom: 0; }
 .diagnosis-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
 .tool-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .tool-card { padding: 14px 16px; display: grid; gap: 12px; }

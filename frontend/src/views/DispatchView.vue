@@ -1,10 +1,12 @@
 ﻿<script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
+import { nodeLabel } from '../nodeLabels'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
 import InkPageSummary from '../components/InkPageSummary.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useRoute, useRouter } from 'vue-router'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -13,8 +15,28 @@ const props = defineProps({
   online: Boolean,
 })
 const emit = defineEmits(['refresh', 'notify'])
+const route = useRoute()
+const router = useRouter()
 
+const scope = computed(() => String(route.query.scope || 'all') === 'tool' ? 'tool' : 'all')
+const isToolTask = (task) => ['tool_change', 'tool_return'].includes(task.biz_type)
 const pendingTasks = computed(() => props.tasks.filter((item) => item.status === 'pending'))
+const scopedPendingTasks = computed(() => pendingTasks.value.filter((item) => scope.value !== 'tool' || isToolTask(item)))
+function setScope(next) {
+  router.replace({ path: '/dispatch', query: { ...route.query, scope: next === 'tool' ? 'tool' : undefined } })
+}
+
+const workflowNext = computed(() => result.value
+  ? {
+      to: { path: '/tasks', query: scope.value === 'tool' ? { scope: 'tool' } : {} },
+      label: '查看运输任务',
+      hint: '调度方案已生成，下一步进入运输任务执行，开始或完成任务并同步 AGV 状态。',
+    }
+  : {
+      to: '/twin',
+      label: '三维地图',
+      hint: '调度结果会同步到三维地图；可查看车辆、路线与时间窗。',
+    })
 const idleAgvs = computed(() => props.agvs.filter((item) => item.status === 'idle'))
 const pickupNodes = computed(() => props.nodes.filter((item) => ['pickup', 'intersection'].includes(item.node_type)))
 const dropoffNodes = computed(() => props.nodes.filter((item) => ['dropoff', 'intersection'].includes(item.node_type)))
@@ -24,7 +46,7 @@ const singleAgvId = ref('')
 const agvWeight = ref(30)
 const strictDeadlines = ref(false)
 const newTask = reactive({
-  pickup_node: '', dropoff_node: '', cargo_name: '', cargo_weight: 30,
+  pickup_node: '', dropoff_node: '', cargo_name: '刀具', cargo_weight: 30,
   priority: 2, release_at: '', due_at: '',
 })
 // 交互瘦身：单台/多台合并为一个面板，用分段切换；新建任务默认折叠
@@ -33,7 +55,7 @@ const showCreate = ref(false)
 
 const selection = computed(() => (mode.value === 'single' ? singleSelection.value : batchSelection.value))
 const dispatchSummary = computed(() => [
-  { label: '待调度任务', value: props.online ? pendingTasks.value.length : null, status: 'pending', icon: 'bell' },
+  { label: scope.value === 'tool' ? '刀具待调度' : '待调度任务', value: props.online ? scopedPendingTasks.value.length : null, status: 'pending', icon: 'bell' },
   { label: '空闲 AGV', value: props.online ? idleAgvs.value.length : null, status: 'idle', icon: 'blade' },
   { label: '已选任务', value: selection.value.length, status: 'assigned', icon: 'insert' },
 ])
@@ -48,13 +70,13 @@ function toggleTask(task) {
 }
 const dispatchDisabled = computed(() => {
   if (mode.value === 'single') return busy.single || !singleSelection.value.length
-  return busy.batch || !pendingTasks.value.length || !idleAgvs.value.length
+  return busy.batch || !scopedPendingTasks.value.length || !idleAgvs.value.length
 })
 
 const busy = reactive({ single: false, batch: false, create: false })
 const result = ref(null)
 const resultMode = ref('')
-watch(pendingTasks, (items) => {
+watch(scopedPendingTasks, (items) => {
   const ids = new Set(items.map((item) => item.id))
   singleSelection.value = singleSelection.value.filter((id) => ids.has(id))
   batchSelection.value = batchSelection.value.filter((id) => ids.has(id))
@@ -85,7 +107,7 @@ async function runSingle() {
 }
 
 async function runBatch() {
-  if (!batchSelection.value.length && !pendingTasks.value.length) return
+  if (!batchSelection.value.length && !scopedPendingTasks.value.length) return
   busy.batch = true
   try {
     const data = await api.batchDispatch({
@@ -123,9 +145,9 @@ async function createTask() {
       pickup_node: Number(newTask.pickup_node),
       dropoff_node: Number(newTask.dropoff_node),
     })
-    notify('任务创建成功')
+    notify('刀具运输任务创建成功')
     Object.assign(newTask, {
-      pickup_node: '', dropoff_node: '', cargo_name: '', cargo_weight: 30,
+      pickup_node: '', dropoff_node: '', cargo_name: '刀具', cargo_weight: 30,
       priority: 2, release_at: '', due_at: '',
     })
     emit('refresh')
@@ -139,7 +161,7 @@ async function createTask() {
 
 <template>
   <div class="grid dispatch-grid">
-    <InkPageSummary title="调度概况" icon="dart" image="/ink-dispatch.webp" :metrics="dispatchSummary" class="dispatch-summary" />
+<InkPageSummary title="调度概况" icon="dart" image="/ink-dispatch.webp" :metrics="dispatchSummary" class="dispatch-summary" />
     <section class="panel">
       <div class="panel-head">
         <div>
@@ -147,16 +169,20 @@ async function createTask() {
         </div>
         <div class="toolbar-right">
           <div class="segmented">
+            <button type="button" :class="{ active: scope === 'all' }" @click="setScope('all')">全部任务</button>
+            <button type="button" :class="{ active: scope === 'tool' }" @click="setScope('tool')">刀具物流</button>
+          </div>
+          <div class="segmented">
             <button type="button" :class="{ active: mode === 'single' }" @click="mode = 'single'">单台顺序</button>
             <button type="button" :class="{ active: mode === 'multi' }" @click="mode = 'multi'">多台联合</button>
           </div>
-          <RouterLink class="btn btn-primary btn-sm" :to="{ name: 'map' }">查看三维调度地图</RouterLink>
+          <RouterLink class="btn btn-primary btn-sm" :to="{ name: 'twin' }">查看三维调度地图</RouterLink>
         </div>
       </div>
       <div class="panel-body">
         <div class="task-select-list compact-list">
           <label
-            v-for="task in pendingTasks"
+            v-for="task in scopedPendingTasks"
             :key="task.id"
             class="task-select-row"
             :class="{ selected: isSelected(task) }"
@@ -173,7 +199,7 @@ async function createTask() {
             <StatusBadge :status="task.status" :label="task.status_display" />
             <span class="priority-chip" :class="`priority-${task.priority}`">P{{ task.priority }}</span>
           </label>
-          <InkEmptyState v-if="!pendingTasks.length" image="dispatch" :title="online ? '暂无待调度任务' : '暂无法读取调度任务'" />
+          <InkEmptyState v-if="!scopedPendingTasks.length" image="dispatch" :title="online ? '暂无待调度任务' : '暂无法读取调度任务'" />
         </div>
 
         <div v-if="mode === 'single'" class="field mt-16">
@@ -207,14 +233,14 @@ async function createTask() {
 
     <section class="panel">
       <button type="button" class="disclosure-head" @click="showCreate = !showCreate">
-        <span><strong>新建运输任务</strong></span>
+        <span><strong>新建刀具运输任务</strong></span>
         <span class="caret">{{ showCreate ? '收起' : '展开' }}</span>
       </button>
       <div v-if="showCreate" class="disclosure-body">
         <div class="form-grid">
-          <div class="field full"><label>货物名称</label><input v-model="newTask.cargo_name" class="input" placeholder="例如：电子元件箱" /></div>
-          <div class="field"><label>取货点</label><select v-model="newTask.pickup_node" class="select"><option value="">请选择</option><option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
-          <div class="field"><label>放货点</label><select v-model="newTask.dropoff_node" class="select"><option value="">请选择</option><option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
+          <div class="field full"><label>刀具名称</label><input v-model="newTask.cargo_name" class="input" placeholder="例如：硬质合金立铣刀" /></div>
+          <div class="field"><label>取货点</label><select v-model="newTask.pickup_node" class="select"><option value="">请选择</option><option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option></select></div>
+          <div class="field"><label>放货点</label><select v-model="newTask.dropoff_node" class="select"><option value="">请选择</option><option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option></select></div>
           <div class="field"><label>重量 (kg)</label><input v-model.number="newTask.cargo_weight" type="number" min="0.1" step="0.1" class="input" /></div>
           <div class="field"><label>优先级</label><select v-model.number="newTask.priority" class="select"><option :value="1">低</option><option :value="2">普通</option><option :value="3">高</option><option :value="4">紧急</option></select></div>
           <div class="field"><label>最早释放时间（可选）</label><input v-model="newTask.release_at" type="datetime-local" class="input" /></div>
@@ -226,14 +252,30 @@ async function createTask() {
   </div>
 
   <ScheduleGantt :result="result" />
+  <section v-if="result" class="panel dispatch-next-panel">
+    <div>
+      <strong>调度方案已生成</strong>
+      <span>下一步进入运输任务执行：按调度顺序开始 / 完成任务，随后在三维地图中查看运行过程。</span>
+    </div>
+    <div class="action-bar">
+      <RouterLink class="btn btn-sm btn-primary" :to="{ path: '/tasks', query: scope === 'tool' ? { scope: 'tool' } : {} }">查看运输任务</RouterLink>
+      <RouterLink class="btn btn-sm" to="/twin">打开三维地图</RouterLink>
+    </div>
+  </section>
 </template>
 <style scoped>
 /* 调度页只保留一个主面板：单台/多台用分段切换，任务列表整行铺满 */
-.dispatch-grid { grid-template-columns: minmax(0, 1fr); }
+.dispatch-grid.grid { grid-template-columns: minmax(0, 1fr); }
 .dispatch-summary { margin-bottom: 0; }
-.dispatch-grid .panel { grid-column: 1 / -1; }
+.dispatch-grid.grid > .panel,
+.dispatch-grid.grid > .panel:last-child { grid-column: 1 / -1; }
 .dispatch-grid .task-select-list { max-height: 470px; }
 .dispatch-grid .panel-body { padding: 18px; }
+.dispatch-next-panel { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; padding: 14px 16px; }
+.dispatch-next-panel > div:first-child { display: grid; gap: 4px; }
+.dispatch-next-panel strong { color: var(--text); font-size: 13px; }
+.dispatch-next-panel span { color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+@media (max-width: 760px) { .dispatch-next-panel { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 760px) {
   .task-select-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
   .task-select-row .tag,

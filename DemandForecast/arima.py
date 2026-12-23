@@ -20,10 +20,19 @@ def _stationary_series(values):
         if np.all(current == current[0]):
             attempts.append({"d": d, "status": "constant", "p_value": None})
             return current, attempts
-        try:
-            p_value = float(adfuller(current, autolag="AIC")[1])
-        except (ValueError, np.linalg.LinAlgError):
-            p_value = np.nan
+        differences = np.diff(current)
+        deterministic_trend = len(differences) >= 2 and (
+            np.all(differences > 0) or np.all(differences < 0)
+        )
+        if deterministic_trend:
+            # The fitted ARIMA uses only a constant trend, so a strictly monotonic
+            # series must be differenced before selecting AR/MA orders.
+            p_value = 1.0
+        else:
+            try:
+                p_value = float(adfuller(current, autolag="AIC")[1])
+            except (ValueError, np.linalg.LinAlgError):
+                p_value = np.nan
         status = "unavailable"
         if np.isfinite(p_value):
             status = "stationary" if p_value <= ALPHA else "nonstationary"
@@ -72,7 +81,7 @@ def _arima_orders(nobs, d, period):
 def fit_arima(values, horizon, period):
     """Return original-scale forecasts, selected orders and training diagnostics."""
     if not np.all(np.isfinite(values)):
-        raise ValueError("ARIMA 要求订单序列全部为有限数值。")
+        raise ValueError("ARIMA 要求刀具订单序列全部为有限数值。")
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

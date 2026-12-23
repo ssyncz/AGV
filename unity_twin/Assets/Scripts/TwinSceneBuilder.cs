@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -29,6 +30,14 @@ namespace AgvTwin
             new Color(0.06f, 0.62f, 0.32f),
             new Color(0.88f, 0.25f, 0.23f),
         };
+
+        private class PlaybackWait
+        {
+            public float triggerDistance;
+            public float seconds;
+            public string reason;
+            public int order;
+        }
 
         private class PlaybackGroup
         {
@@ -66,9 +75,13 @@ namespace AgvTwin
         private int selectedGroupIndex = 0;
         private bool playbackActive;
         private bool playbackPlaying;
+        private bool workOrderMenuOpen;
         private float playbackSpeed = 2f;
         private string playbackMessage = "Select work order, press Play";
         private readonly List<AgvPlaybackState> playbackStates = new List<AgvPlaybackState>();
+        private readonly List<List<ActiveRouteDto>> playbackWaves = new List<List<ActiveRouteDto>>();
+        private int currentWaveIndex = 0;
+        private readonly HashSet<string> currentWaveAgvCodes = new HashSet<string>();
         private readonly Dictionary<string, LineRenderer> playbackTrails = new Dictionary<string, LineRenderer>();
         private static readonly Color[] PlaybackTrailPalette =
         {
@@ -86,7 +99,8 @@ namespace AgvTwin
             public AgvView view;
             public AgvDto agv;
             public List<ActiveRouteDto> routes = new List<ActiveRouteDto>();
-            public int routeIndex = 0;
+            public int routeIndex = -1;
+            public int finishedRouteCount = 0;
             public ActiveRouteDto route;
             public List<int> nodeIds;
             public List<Vector3> points;
@@ -99,6 +113,11 @@ namespace AgvTwin
             public bool finished = false;
             public LineRenderer trail;
             public Color trailColor = Color.cyan;
+            public List<PlaybackWait> waits = new List<PlaybackWait>();
+            public int nextWaitIndex = 0;
+            public float waitRemaining = 0f;
+            public float waitTotal = 0f;
+            public string waitReason = string.Empty;
         }
 
         private readonly Dictionary<string, int> playbackAgvNodes = new Dictionary<string, int>();
@@ -345,9 +364,39 @@ namespace AgvTwin
                 {
                     foreach (int nodeId in route.route.nodes) builder.Append(nodeId).Append(',');
                 }
+                AppendRouteTimingSignature(builder, route);
                 builder.Append(';');
             }
             return builder.ToString();
+        }
+
+        private void AppendRouteTimingSignature(StringBuilder builder, ActiveRouteDto route)
+        {
+            if (builder == null || route == null) return;
+            builder.Append('|').Append(route.estimated_duration.ToString("F2", CultureInfo.InvariantCulture));
+            if (route.route != null && route.route.legs != null)
+            {
+                foreach (RouteLegDto leg in route.route.legs)
+                {
+                    if (leg == null) continue;
+                    builder.Append(':').Append(leg.from_node).Append('>').Append(leg.to_node)
+                        .Append('@').Append(leg.travel_seconds.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append('/').Append(leg.wait_seconds.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append('/').Append(leg.edge_wait_seconds.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append('/').Append(leg.node_wait_seconds.ToString("F2", CultureInfo.InvariantCulture));
+                }
+            }
+            if (route.route != null && route.route.waits != null)
+            {
+                builder.Append('|');
+                foreach (RouteWaitDto wait in route.route.waits)
+                {
+                    if (wait == null) continue;
+                    builder.Append(wait.node_id).Append(':')
+                        .Append(wait.seconds.ToString("F2", CultureInfo.InvariantCulture)).Append(':')
+                        .Append(wait.reason ?? string.Empty).Append(';');
+                }
+            }
         }
 
         private void RebuildStaticMap(MapPayloadDto payload)
@@ -763,8 +812,12 @@ namespace AgvTwin
             ClearChildren(routesRoot);
             if (payload.active_routes == null) return;
 
+            PlaybackGroup selectedGroup = GetSelectedGroup();
+            List<ActiveRouteDto> displayRoutes = selectedGroup != null && selectedGroup.routes.Count > 0
+                ? selectedGroup.routes
+                : new List<ActiveRouteDto>(payload.active_routes);
             int colorIndex = 0;
-            foreach (ActiveRouteDto route in payload.active_routes)
+            foreach (ActiveRouteDto route in displayRoutes)
             {
                 List<int> ids = BuildPlaybackNodeIds(route);
                 if (ids.Count < 2) continue;
@@ -809,6 +862,17 @@ namespace AgvTwin
 
                 CreateRouteMarker("Pickup_" + route.task_id, points[pickupIndex], TwinPalette.NodePickup, "PICK");
                 CreateRouteMarker("Dropoff_" + route.task_id, points[points.Count - 1], TwinMaterials.Unlit(routeColor), "DROP");
+            }
+            SetStaticRouteLinesVisible(false);
+        }
+
+        private void SetStaticRouteLinesVisible(bool visible)
+        {
+            if (routesRoot == null) return;
+            LineRenderer[] lines = routesRoot.GetComponentsInChildren<LineRenderer>(true);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i] != null) lines[i].enabled = visible;
             }
         }
 
@@ -883,6 +947,17 @@ namespace AgvTwin
         }
 
 // ===== Playback =====
+        private bool GroupHasActiveRoutes(PlaybackGroup group)
+        {
+            if (group == null || group.routes == null) return false;
+            for (int i = 0; i < group.routes.Count; i++)
+            {
+                ActiveRouteDto route = group.routes[i];
+                if (route != null && (route.status == "assigned" || route.status == "in_progress")) return true;
+            }
+            return false;
+        }
+
         private PlaybackGroup GetSelectedGroup()
         {
             if (playbackGroups.Count == 0) return null;
@@ -964,6 +1039,9 @@ namespace AgvTwin
             }
             groups.Sort(delegate(PlaybackGroup a, PlaybackGroup b)
             {
+                bool aActive = GroupHasActiveRoutes(a);
+                bool bActive = GroupHasActiveRoutes(b);
+                if (aActive != bActive) return aActive ? -1 : 1;
                 return string.CompareOrdinal(a.label, b.label);
             });
 
@@ -979,6 +1057,7 @@ namespace AgvTwin
 
             bool wasActive = playbackActive;
             if (wasActive) StopPlaybackInternal(true, true);
+            workOrderMenuOpen = false;
 
             playbackGroups.Clear();
             playbackGroups.AddRange(groups);
@@ -1028,11 +1107,174 @@ namespace AgvTwin
                     {
                         foreach (int nodeId in route.route.nodes) builder.Append(nodeId).Append(',');
                     }
+                    AppendRouteTimingSignature(builder, route);
                     builder.Append(';');
                 }
                 builder.Append(']');
             }
             return builder.ToString();
+        }
+
+        private bool TryStartNextWait(AgvPlaybackState state, float currentDistance)
+        {
+            if (state == null || state.waits == null) return false;
+            while (state.nextWaitIndex < state.waits.Count)
+            {
+                PlaybackWait wait = state.waits[state.nextWaitIndex];
+                if (wait.triggerDistance > currentDistance + 0.05f) break;
+                state.nextWaitIndex++;
+                if (wait.seconds <= 0.01f) continue;
+                state.waitRemaining = wait.seconds;
+                state.waitTotal = wait.seconds;
+                state.waitReason = wait.reason ?? string.Empty;
+                state.stage = "Wait " + wait.seconds.ToString("0.0", CultureInfo.InvariantCulture) + "s";
+                return true;
+            }
+            return false;
+        }
+
+        private bool TryGetRouteSchedule(
+            ActiveRouteDto route, out DateTimeOffset start, out DateTimeOffset end
+        )
+        {
+            start = default(DateTimeOffset);
+            end = default(DateTimeOffset);
+            if (route == null || string.IsNullOrEmpty(route.scheduled_start)) return false;
+            if (!DateTimeOffset.TryParse(
+                route.scheduled_start, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out start
+            )) return false;
+            if (!DateTimeOffset.TryParse(
+                route.scheduled_end, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out end
+            ) || end <= start)
+            {
+                end = start.AddSeconds(Mathf.Max(1f, route.estimated_duration));
+            }
+            return true;
+        }
+
+        private int CompareRouteSchedule(ActiveRouteDto a, ActiveRouteDto b)
+        {
+            DateTimeOffset startA, endA, startB, endB;
+            bool hasA = TryGetRouteSchedule(a, out startA, out endA);
+            bool hasB = TryGetRouteSchedule(b, out startB, out endB);
+            if (hasA && hasB)
+            {
+                int cmp = startA.CompareTo(startB);
+                if (cmp != 0) return cmp;
+            }
+            else if (hasA != hasB)
+            {
+                return hasA ? -1 : 1;
+            }
+            return a.task_id.CompareTo(b.task_id);
+        }
+
+        private void BuildPlaybackWaves(PlaybackGroup group)
+        {
+            playbackWaves.Clear();
+            currentWaveAgvCodes.Clear();
+            currentWaveIndex = 0;
+            if (group == null || group.routes == null || group.routes.Count == 0) return;
+
+            List<ActiveRouteDto> sorted = new List<ActiveRouteDto>(group.routes);
+            sorted.Sort(CompareRouteSchedule);
+            bool allScheduled = true;
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                DateTimeOffset start, end;
+                if (!TryGetRouteSchedule(sorted[i], out start, out end))
+                {
+                    allScheduled = false;
+                    break;
+                }
+            }
+            if (!allScheduled)
+            {
+                // 老数据没有计划时间时保持兼容：作为一个时间窗播放。
+                playbackWaves.Add(sorted);
+                return;
+            }
+
+            List<ActiveRouteDto> wave = new List<ActiveRouteDto>();
+            DateTimeOffset waveEnd = default(DateTimeOffset);
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                ActiveRouteDto route = sorted[i];
+                DateTimeOffset start, end;
+                TryGetRouteSchedule(route, out start, out end);
+                if (wave.Count == 0)
+                {
+                    wave.Add(route);
+                    waveEnd = end;
+                    continue;
+                }
+                if (start < waveEnd)
+                {
+                    // 计划时间有重叠的任务放在同一时间窗，保持多车同时回放。
+                    wave.Add(route);
+                    if (end > waveEnd) waveEnd = end;
+                }
+                else
+                {
+                    playbackWaves.Add(wave);
+                    wave = new List<ActiveRouteDto>();
+                    wave.Add(route);
+                    waveEnd = end;
+                }
+            }
+            if (wave.Count > 0) playbackWaves.Add(wave);
+        }
+
+        private AgvPlaybackState GetPlaybackStateByCode(string code)
+        {
+            if (string.IsNullOrEmpty(code)) return null;
+            for (int i = 0; i < playbackStates.Count; i++)
+            {
+                if (playbackStates[i] != null && playbackStates[i].agvCode == code) return playbackStates[i];
+            }
+            return null;
+        }
+
+        private void PrepareWave(int waveIndex)
+        {
+            currentWaveAgvCodes.Clear();
+            if (waveIndex < 0 || waveIndex >= playbackWaves.Count) return;
+            List<ActiveRouteDto> wave = playbackWaves[waveIndex];
+            for (int i = 0; i < wave.Count; i++)
+            {
+                ActiveRouteDto route = wave[i];
+                if (route == null) continue;
+                string code = string.IsNullOrEmpty(route.agv_code) ? ("TASK-" + route.task_id) : route.agv_code;
+                if (currentWaveAgvCodes.Contains(code)) continue;
+                AgvPlaybackState state = GetPlaybackStateByCode(code);
+                if (state == null) continue;
+                int routeIndex = -1;
+                for (int j = 0; j < state.routes.Count; j++)
+                {
+                    if (state.routes[j] != null && state.routes[j].task_id == route.task_id)
+                    {
+                        routeIndex = j;
+                        break;
+                    }
+                }
+                if (routeIndex < 0 || routeIndex <= state.routeIndex) continue;
+                if (!state.finished && state.routeIndex >= 0) continue;
+                state.routeIndex = routeIndex;
+                state.finished = false;
+                LoadStateRoute(state, state.routes[routeIndex]);
+                currentWaveAgvCodes.Add(code);
+            }
+        }
+
+        private bool IsCurrentWaveComplete()
+        {
+            if (currentWaveAgvCodes.Count == 0) return true;
+            foreach (string code in currentWaveAgvCodes)
+            {
+                AgvPlaybackState state = GetPlaybackStateByCode(code);
+                if (state != null && !state.finished) return false;
+            }
+            return true;
         }
 
         private void UpdatePlayback(float dt)
@@ -1048,6 +1290,7 @@ namespace AgvTwin
             }
             if (!playbackPlaying) return;
 
+            float scaledDt = playbackSpeed * dt;
             for (int i = 0; i < playbackStates.Count; i++)
             {
                 AgvPlaybackState state = playbackStates[i];
@@ -1057,21 +1300,44 @@ namespace AgvTwin
                     continue;
                 }
 
-                state.distance += state.baseSpeed * playbackSpeed * dt;
+                if (state.waitRemaining > 0f)
+                {
+                    state.waitRemaining = Mathf.Max(0f, state.waitRemaining - scaledDt);
+                    UpdateStateTransform(state, dt, false);
+                    continue;
+                }
+
+                if (TryStartNextWait(state, state.distance))
+                {
+                    UpdateStateTransform(state, dt, false);
+                    continue;
+                }
+
+                float step = state.baseSpeed * scaledDt;
+                float nextDistance = state.distance + step;
+                if (state.nextWaitIndex < state.waits.Count &&
+                    state.waits[state.nextWaitIndex].triggerDistance <= nextDistance + 0.05f)
+                {
+                    state.distance = Mathf.Clamp(
+                        state.waits[state.nextWaitIndex].triggerDistance,
+                        state.distance,
+                        state.totalDistance
+                    );
+                    if (TryStartNextWait(state, state.distance))
+                    {
+                        UpdateStateTransform(state, dt, false);
+                        continue;
+                    }
+                }
+
+                state.distance = nextDistance;
                 if (state.distance >= state.totalDistance)
                 {
-                    if (state.routeIndex + 1 < state.routes.Count)
-                    {
-                        state.routeIndex++;
-                        LoadStateRoute(state, state.routes[state.routeIndex]);
-                    }
-                    else
-                    {
-                        state.distance = state.totalDistance;
-                        state.finished = true;
-                        state.stage = "Done";
-                        UpdateStateTransform(state, dt, false);
-                    }
+                    state.distance = state.totalDistance;
+                    state.finished = true;
+                    state.finishedRouteCount++;
+                    state.stage = "Done";
+                    UpdateStateTransform(state, dt, false);
                 }
                 else
                 {
@@ -1079,19 +1345,20 @@ namespace AgvTwin
                 }
             }
 
-            bool allFinished = true;
-            for (int i = 0; i < playbackStates.Count; i++)
+            if (IsCurrentWaveComplete())
             {
-                if (!playbackStates[i].finished)
+                currentWaveIndex++;
+                while (currentWaveIndex < playbackWaves.Count)
                 {
-                    allFinished = false;
-                    break;
+                    PrepareWave(currentWaveIndex);
+                    if (currentWaveAgvCodes.Count > 0) break;
+                    currentWaveIndex++;
                 }
-            }
-            if (allFinished)
-            {
-                StopPlaybackInternal(true, true);
-                playbackMessage = "Playback finished";
+                if (currentWaveIndex >= playbackWaves.Count)
+                {
+                    StopPlaybackInternal(true, true);
+                    playbackMessage = "Playback finished";
+                }
             }
         }
 
@@ -1105,8 +1372,9 @@ namespace AgvTwin
             }
 
             StopPlaybackInternal(true, false);
+            SetStaticRouteLinesVisible(false);
 
-            // 按 AGV 分组：每台车拥有自己的任务序列，多台 AGV 同时开始、同时沿各自的道路边行驶。
+            // 按 AGV 分组，但真正的播放时机由 BuildPlaybackWaves 的计划时间窗控制。
             Dictionary<string, AgvPlaybackState> byCode = new Dictionary<string, AgvPlaybackState>();
             for (int i = 0; i < group.routes.Count; i++)
             {
@@ -1126,6 +1394,12 @@ namespace AgvTwin
             for (int i = 0; i < playbackStates.Count; i++)
             {
                 AgvPlaybackState state = playbackStates[i];
+                state.routes.Sort(CompareRouteSchedule);
+                state.routeIndex = -1;
+                state.finished = true;
+                state.finishedRouteCount = 0;
+                state.distance = 0f;
+                state.stage = "Ready";
                 state.trailColor = PlaybackTrailPalette[i % PlaybackTrailPalette.Length];
                 state.trail = GetOrCreatePlaybackTrail(state.agvCode, state.trailColor);
                 state.trail.positionCount = 0;
@@ -1150,13 +1424,25 @@ namespace AgvTwin
                 {
                     state.baseSpeed = 6.0f;
                 }
-
-                LoadStateRoute(state, state.routes[0]);
             }
 
+            BuildPlaybackWaves(group);
             playbackActive = true;
             playbackPlaying = true;
+            currentWaveIndex = 0;
+            PrepareWave(0);
             playbackMessage = "Playing";
+        }
+
+        private void SetPlaybackTrailsVisible(bool visible)
+        {
+            foreach (KeyValuePair<string, LineRenderer> pair in playbackTrails)
+            {
+                LineRenderer trail = pair.Value;
+                if (trail == null) continue;
+                if (!visible) trail.positionCount = 0;
+                trail.enabled = visible;
+            }
         }
 
         private LineRenderer GetOrCreatePlaybackTrail(string agvCode, Color color)
@@ -1199,6 +1485,10 @@ namespace AgvTwin
             playbackActive = false;
             playbackPlaying = false;
             playbackStates.Clear();
+            playbackWaves.Clear();
+            currentWaveAgvCodes.Clear();
+            currentWaveIndex = 0;
+            SetStaticRouteLinesVisible(false);
             foreach (KeyValuePair<string, LineRenderer> pair in playbackTrails)
             {
                 if (pair.Value != null)
@@ -1249,6 +1539,11 @@ namespace AgvTwin
             state.distance = 0f;
             state.stage = "Ready";
             state.finished = false;
+            state.waits.Clear();
+            state.nextWaitIndex = 0;
+            state.waitRemaining = 0f;
+            state.waitTotal = 0f;
+            state.waitReason = string.Empty;
 
             List<int> routeIds = BuildPlaybackNodeIds(route);
             if (state.view != null)
@@ -1276,8 +1571,141 @@ namespace AgvTwin
             int pickupIndex = state.nodeIds.IndexOf(pickupId);
             state.pickupIndex = pickupIndex >= 0 ? pickupIndex : 0;
             state.pickupDistance = ComputePathLength(state.points, 0, state.pickupIndex);
+            BuildPlaybackWaits(state, route);
             UpdateStateStage(state);
             UpdateStateTransform(state, 0f, true);
+        }
+
+        private int FindPlaybackNodeIndex(List<int> nodeIds, int nodeId, int searchFrom)
+        {
+            if (nodeIds == null) return -1;
+            for (int i = Mathf.Max(0, searchFrom); i < nodeIds.Count; i++)
+            {
+                if (nodeIds[i] == nodeId) return i;
+            }
+            return -1;
+        }
+
+        private string FindPlaybackWaitReason(ActiveRouteDto route, int nodeId, bool edgeWait)
+        {
+            string fallback = string.Empty;
+            if (route != null && route.route != null && route.route.waits != null)
+            {
+                foreach (RouteWaitDto wait in route.route.waits)
+                {
+                    if (wait == null || wait.node_id != nodeId || string.IsNullOrEmpty(wait.reason)) continue;
+                    if (edgeWait && wait.reason.Contains("路段")) return wait.reason;
+                    if (!edgeWait && (wait.reason.Contains("节点") || wait.reason.Contains("始发"))) return wait.reason;
+                    if (string.IsNullOrEmpty(fallback)) fallback = wait.reason;
+                }
+            }
+            if (!string.IsNullOrEmpty(fallback)) return fallback;
+            return edgeWait ? "路段避碰等待" : "节点避碰等待";
+        }
+
+        private void AddPlaybackWait(
+            AgvPlaybackState state, float triggerDistance, float seconds, string reason, ref int order
+        )
+        {
+            if (seconds <= 0.01f) return;
+            state.waits.Add(new PlaybackWait
+            {
+                triggerDistance = Mathf.Clamp(triggerDistance, 0f, Mathf.Max(0f, state.totalDistance)),
+                seconds = seconds,
+                reason = string.IsNullOrEmpty(reason) ? "避碰等待" : reason,
+                order = order++,
+            });
+        }
+
+        private void BuildPlaybackWaits(AgvPlaybackState state, ActiveRouteDto route)
+        {
+            state.waits.Clear();
+            state.nextWaitIndex = 0;
+            state.waitRemaining = 0f;
+            state.waitTotal = 0f;
+            state.waitReason = string.Empty;
+            if (route == null || route.route == null || state.nodeIds == null || state.nodeIds.Count < 2) return;
+
+            int[] routeNodes = route.route.nodes;
+            if (routeNodes == null || routeNodes.Length < 2) return;
+            List<int> nodeIndices = new List<int>();
+            int searchFrom = 0;
+            for (int i = 0; i < routeNodes.Length; i++)
+            {
+                int index = FindPlaybackNodeIndex(state.nodeIds, routeNodes[i], searchFrom);
+                if (index >= 0) searchFrom = index;
+                nodeIndices.Add(index);
+            }
+
+            int order = 0;
+            if (route.route.timeline != null && route.route.timeline.Length > 0)
+            {
+                float startWait = Mathf.Max(0f, route.route.timeline[0].wait_seconds);
+                if (startWait > 0.01f)
+                {
+                    AddPlaybackWait(
+                        state, 0f, startWait,
+                        FindPlaybackWaitReason(route, routeNodes[0], false), ref order
+                    );
+                }
+            }
+
+            if (route.route.legs != null && route.route.legs.Length > 0)
+            {
+                int legCount = Mathf.Min(route.route.legs.Length, routeNodes.Length - 1);
+                for (int i = 0; i < legCount; i++)
+                {
+                    RouteLegDto leg = route.route.legs[i];
+                    if (leg == null) continue;
+                    float edgeWait = Mathf.Max(0f, leg.edge_wait_seconds);
+                    float nodeWait = Mathf.Max(0f, leg.node_wait_seconds);
+                    float totalWait = Mathf.Max(0f, leg.wait_seconds);
+                    if (edgeWait <= 0.01f && nodeWait <= 0.01f && totalWait > 0.01f) edgeWait = totalWait;
+
+                    if (edgeWait > 0.01f && nodeIndices[i] >= 0)
+                    {
+                        AddPlaybackWait(
+                            state,
+                            ComputePathLength(state.points, 0, nodeIndices[i]),
+                            edgeWait,
+                            FindPlaybackWaitReason(route, routeNodes[i], true),
+                            ref order
+                        );
+                    }
+                    if (nodeWait > 0.01f && nodeIndices[i + 1] >= 0)
+                    {
+                        AddPlaybackWait(
+                            state,
+                            ComputePathLength(state.points, 0, nodeIndices[i + 1]),
+                            nodeWait,
+                            FindPlaybackWaitReason(route, routeNodes[i + 1], false),
+                            ref order
+                        );
+                    }
+                }
+            }
+            else if (route.route.timeline != null)
+            {
+                int count = Mathf.Min(route.route.timeline.Length, nodeIndices.Count);
+                for (int i = 1; i < count; i++)
+                {
+                    float nodeWait = Mathf.Max(0f, route.route.timeline[i].wait_seconds);
+                    if (nodeWait <= 0.01f || nodeIndices[i] < 0) continue;
+                    AddPlaybackWait(
+                        state,
+                        ComputePathLength(state.points, 0, nodeIndices[i]),
+                        nodeWait,
+                        FindPlaybackWaitReason(route, routeNodes[i], false),
+                        ref order
+                    );
+                }
+            }
+
+            state.waits.Sort(delegate(PlaybackWait a, PlaybackWait b)
+            {
+                int byTrigger = a.triggerDistance.CompareTo(b.triggerDistance);
+                return byTrigger != 0 ? byTrigger : a.order.CompareTo(b.order);
+            });
         }
 
         private float ComputePathLength(List<Vector3> points, int fromIndex, int toIndex)
@@ -1359,6 +1787,12 @@ namespace AgvTwin
         private void UpdateStateStage(AgvPlaybackState state)
         {
             if (state == null) return;
+            if (state.waitRemaining > 0.001f)
+            {
+                state.stage = "Wait " + state.waitRemaining.ToString("0.0", CultureInfo.InvariantCulture) + "s";
+                if (!string.IsNullOrEmpty(state.waitReason)) state.stage += " · " + state.waitReason;
+                return;
+            }
             if (state.finished)
             {
                 state.stage = "Done";
@@ -1385,7 +1819,13 @@ namespace AgvTwin
         private void UpdateStateTrail(AgvPlaybackState state, Vector3 currentPosition)
         {
             if (state == null || state.trail == null) return;
-            if (state.points == null || state.points.Count < 2)
+            bool moving = playbackActive
+                && playbackPlaying
+                && !state.finished
+                && state.waitRemaining <= 0.001f
+                && state.distance > 0.001f
+                && state.distance < state.totalDistance - 0.001f;
+            if (!moving || state.points == null || state.points.Count < 2)
             {
                 state.trail.positionCount = 0;
                 state.trail.enabled = false;
@@ -1420,20 +1860,20 @@ namespace AgvTwin
         {
             if (playbackStates.Count > 0)
             {
-                float weighted = 0f;
+                float completed = 0f;
                 int totalRoutes = 0;
                 for (int i = 0; i < playbackStates.Count; i++)
                 {
                     AgvPlaybackState state = playbackStates[i];
-                    int count = Mathf.Max(1, state.routes.Count);
-                    float routePart = state.totalDistance > 0.001f
-                        ? Mathf.Clamp01(state.distance / state.totalDistance)
-                        : (state.finished ? 1f : 0f);
-                    float fraction = state.finished ? 1f : Mathf.Clamp01((state.routeIndex + routePart) / count);
-                    weighted += fraction * count;
+                    int count = state.routes != null ? state.routes.Count : 0;
                     totalRoutes += count;
+                    completed += Mathf.Min(state.finishedRouteCount, count);
+                    if (!state.finished && state.totalDistance > 0.001f)
+                    {
+                        completed += Mathf.Clamp01(state.distance / state.totalDistance);
+                    }
                 }
-                if (totalRoutes > 0) return Mathf.Clamp01(weighted / totalRoutes);
+                if (totalRoutes > 0) return Mathf.Clamp01(completed / totalRoutes);
             }
             if (playbackMessage == "Playback finished") return 1f;
             return 0f;
@@ -1462,12 +1902,14 @@ namespace AgvTwin
 
         private void OnPlayPauseClicked()
         {
+            workOrderMenuOpen = false;
             if (playbackActive)
             {
                 if (playbackPlaying)
                 {
                     playbackPlaying = false;
                     playbackMessage = "Paused";
+                    SetPlaybackTrailsVisible(false);
                 }
                 else
                 {
@@ -1486,20 +1928,29 @@ namespace AgvTwin
             StartPlayback();
         }
 
-        private void SelectPreviousGroup()
+        private void SelectGroup(int index)
         {
             if (playbackGroups.Count == 0) return;
             StopPlaybackInternal(true, true);
-            selectedGroupIndex = (selectedGroupIndex - 1 + playbackGroups.Count) % playbackGroups.Count;
-            playbackMessage = "Select work order, press Play";
+            selectedGroupIndex = Mathf.Clamp(index, 0, playbackGroups.Count - 1);
+            workOrderMenuOpen = false;
+            PlaybackGroup selected = GetSelectedGroup();
+            playbackMessage = selected != null
+                ? ("Selected " + selected.label + " - press Play")
+                : "Select work order, press Play";
+            if (api != null && api.Current != null) RebuildRoutes(api.Current);
+        }
+
+        private void SelectPreviousGroup()
+        {
+            if (playbackGroups.Count == 0) return;
+            SelectGroup((selectedGroupIndex - 1 + playbackGroups.Count) % playbackGroups.Count);
         }
 
         private void SelectNextGroup()
         {
             if (playbackGroups.Count == 0) return;
-            StopPlaybackInternal(true, true);
-            selectedGroupIndex = (selectedGroupIndex + 1) % playbackGroups.Count;
-            playbackMessage = "Select work order, press Play";
+            SelectGroup((selectedGroupIndex + 1) % playbackGroups.Count);
         }
 
         private static Texture2D MakeTexture(Color color)
@@ -1618,10 +2069,17 @@ namespace AgvTwin
             float routeX = bottomPanel.x + 176f + groupWidth + 10f;
             float routeWidth = Mathf.Max(120f, bottomPanel.x + bottomPanel.width - 14f - routeX);
             GUI.Label(new Rect(bottomPanel.x + 14f, row1Y, 160f, 22f), "TRANSPORT PLAYBACK", playbackTitleStyle);
-            GUI.Label(
+            string groupButtonLabel = group != null
+                ? (groupLabel + "  (" + routeCount + ")  ▼")
+                : groupLabel;
+            if (GUI.Button(
                 new Rect(bottomPanel.x + 176f, row1Y, groupWidth, 22f),
-                group != null ? (groupLabel + "  (" + routeCount + ")") : groupLabel, subStyle
-            );
+                groupButtonLabel,
+                buttonStyle
+            ))
+            {
+                workOrderMenuOpen = !workOrderMenuOpen;
+            }
             GUI.Label(new Rect(routeX, row1Y, routeWidth, 22f), routeInfo, smallStyle);
 
             float bx = bottomPanel.x + 14f;
@@ -1659,6 +2117,38 @@ namespace AgvTwin
                 new Rect(barRect.x + barRect.width + 8f, by + 4f, 58f, 24f),
                 Mathf.RoundToInt(progress * 100f) + "%", smallStyle
             );
+
+            if (workOrderMenuOpen && playbackGroups.Count > 0)
+            {
+                int visibleCount = Mathf.Min(playbackGroups.Count, 8);
+                float rowHeight = 26f;
+                float menuWidth = Mathf.Min(360f, bottomPanel.width - 28f);
+                float menuHeight = 8f + visibleCount * rowHeight;
+                Rect menuRect = new Rect(
+                    bottomPanel.x + 12f,
+                    bottomPanel.y - menuHeight - 4f,
+                    menuWidth,
+                    menuHeight
+                );
+                DrawRect(menuRect, new Color(0.045f, 0.09f, 0.13f, 0.98f));
+                for (int i = 0; i < visibleCount; i++)
+                {
+                    PlaybackGroup option = playbackGroups[i];
+                    string optionLabel = (i == selectedGroupIndex ? "● " : "○ ")
+                        + option.label + "  (" + option.routes.Count + ")";
+                    Rect optionRect = new Rect(
+                        menuRect.x + 4f,
+                        menuRect.y + 4f + i * rowHeight,
+                        menuRect.width - 8f,
+                        rowHeight - 2f
+                    );
+                    if (GUI.Button(optionRect, optionLabel, buttonStyle))
+                    {
+                        SelectGroup(i);
+                        break;
+                    }
+                }
+            }
 
             GUI.matrix = oldMatrix;
 

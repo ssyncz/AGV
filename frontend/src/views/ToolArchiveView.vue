@@ -3,7 +3,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import ToolModel from '../components/ToolModel.vue'
 import ToolChangeTimeline from '../components/ToolChangeTimeline.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api'
 import WuxiaIcon from '../components/WuxiaIcon.vue'
@@ -25,7 +25,7 @@ const demo = {
   ],
 }
 
-const mode = ref('demo')
+const mode = ref('local')
 const route = useRoute()
 const linkedNumber = computed(() => String(route.query.task || ''))
 const local = ref({ tools: [], changes: [], tasks: [] })
@@ -80,6 +80,30 @@ const shipments = computed(() => {
   return jobs
 })
 const machine = computed(() => selected.value?.equipment_code || changes.value.find((change) => change.equipment_code)?.equipment_code)
+
+const workflowNext = computed(() => {
+  const pendingTask = currentShipments.value.find((job) => job.task?.status === 'pending')
+  if (pendingTask) {
+    return {
+      to: { path: '/dispatch', query: { scope: 'tool' } },
+      label: '去调度派车',
+      hint: `${pendingTask.label}任务 ${pendingTask.number} 尚未调度。`,
+    }
+  }
+  const movingTask = currentShipments.value.find((job) => ['assigned', 'in_progress'].includes(job.task?.status))
+  if (movingTask) {
+    return {
+      to: { path: '/tasks', query: { scope: 'tool' } },
+      label: '查看运输任务',
+      hint: `${movingTask.label}任务 ${movingTask.number} 正在执行或已派车。`,
+    }
+  }
+  return {
+    to: '/tool-change',
+    label: '换刀执行',
+    hint: '从档案回到换刀操作，处理下一把达到阈值的刀具。',
+  }
+})
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -155,17 +179,17 @@ watch(linkedNumber, number => {
   if (mode.value === 'local') loadLocal()
   else switchMode('local')
 }, { immediate: true })
+
+onMounted(() => {
+  loadLocal()
+})
 </script>
 
 <template>
   <section class="archive" aria-label="刀具档案">
     <div class="archive-content">
-      <div class="archive-toolbar">
-        <div class="segments" role="group" aria-label="档案数据来源">
-          <button type="button" :aria-pressed="mode === 'demo'" @click="switchMode('demo')">演示档案</button>
-          <button type="button" :aria-pressed="mode === 'local'" @click="switchMode('local')">本地档案</button>
-        </div>
-        <button v-if="mode === 'local'" type="button" class="btn btn-sm" :disabled="loading" @click="loadLocal">
+<div class="archive-toolbar">
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="loadLocal">
           {{ loading ? '读取中…' : '刷新数据' }}
         </button>
       </div>
@@ -227,48 +251,6 @@ watch(linkedNumber, number => {
           <ToolChangeTimeline v-if="currentChange || selected.alarm_at || selected.wear_alert || selected.status === 'pending_change'"
                               :change="currentChange" :old-tool="oldTool" :delivery="delivery" :recovery="recovery" />
 
-          <div class="history-layout">
-            <section class="archive-card history" aria-labelledby="history-title">
-              <div class="panel-heading">
-                <h2 id="history-title">刀具履历</h2>
-                <div class="segments" role="group" aria-label="履历类型">
-                  <button type="button" :aria-pressed="!transportOnly" @click="transportOnly = false">全部</button>
-                  <button type="button" :aria-pressed="transportOnly" @click="transportOnly = true">仅运输</button>
-                </div>
-              </div>
-              <ol v-if="events.length" class="timeline" :key="selected.id">
-                <li v-for="event in events" :key="event.key">
-                  <time :datetime="event.at"><small>{{ dateFormat.format(new Date(event.at)) }}</small>{{ timeFormat.format(new Date(event.at)) }}</time>
-                  <i :class="event.tone" aria-hidden="true"></i>
-                  <div>
-                    <RouterLink v-if="mode === 'local' && event.taskId" class="back-link" :to="{ path: '/tasks', query: { task: event.taskId } }">{{ event.label }} ↗</RouterLink>
-                    <strong v-else>{{ event.label }}</strong>
-                    <p v-if="event.detail">{{ event.detail }}</p>
-                  </div>
-                </li>
-              </ol>
-              <InkEmptyState v-else :image="transportOnly ? 'dispatch' : 'orders'" :title="transportOnly ? '暂无运输记录' : '暂无履历'" compact />
-            </section>
-
-            <section class="archive-card transport" aria-labelledby="transport-title">
-              <div class="panel-heading"><h2 id="transport-title">AGV 运输</h2></div>
-              <template v-if="currentShipments.length">
-                <div v-for="job in currentShipments" :key="job.number" class="transport-body">
-                  <div class="transport-heading">
-                    <div><span>{{ job.label }}</span><strong>{{ job.task?.assigned_agv_detail?.code || '待分配' }}</strong></div>
-                    <StatusBadge v-if="job.task" :status="job.task.status || (job.task.completed_at ? 'completed' : 'assigned')" :label="job.task.status_display" />
-                  </div>
-                  <dl v-if="job.task" class="transport-route">
-                    <div><dt>起点</dt><dd>{{ job.task.pickup_node_detail?.name || '暂无' }}</dd></div>
-                    <div><dt>终点</dt><dd>{{ job.task.dropoff_node_detail?.name || '暂无' }}</dd></div>
-                  </dl>
-                  <p class="shipment-number">{{ job.number }}</p>
-                  <RouterLink v-if="mode === 'local' && job.task?.id" class="back-link" :to="{ path: '/tasks', query: { task: job.task.id } }">{{ job.label }}详情 ↗</RouterLink>
-                </div>
-              </template>
-              <InkEmptyState v-else image="dispatch" title="暂无运输任务" compact />
-            </section>
-          </div>
         </div>
       </div>
     </div>
@@ -279,7 +261,7 @@ watch(linkedNumber, number => {
 .archive h2, .archive h3, .archive p, .archive dl, .archive dd { margin: 0; }
 .archive button, .archive input, .archive select { border-radius: var(--radius-sm); }
 .archive-toolbar, .segments { display: flex; align-items: center; }
-.archive-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 9px; margin-bottom: 12px; }
+.archive-toolbar { justify-content: flex-end; flex-wrap: wrap; gap: 9px; margin-bottom: 12px; }
 .tool-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-1); color: var(--cyan); }
 .segments { gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--field-bg); }
 .segments button { white-space: nowrap; padding: 5px 10px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }

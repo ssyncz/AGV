@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { nodeLabel } from '../nodeLabels'
 import InkPageSummary from '../components/InkPageSummary.vue'
 import InkMetric from '../components/InkMetric.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
@@ -54,13 +55,28 @@ const createForm = reactive({
 const taskForm = reactive({
   pickup_node_id: '',
   dropoff_node_id: '',
-  cargo_name: '',
+  cargo_name: '刀具',
   cargo_weight: 10,
   priority: 2,
 })
 
 const selectedId = computed(() => Number(route.query.work_order) || null)
 const selectedOrder = computed(() => orders.value.find((item) => item.id === selectedId.value) || timeline.value?.work_order || null)
+
+const workflowNext = computed(() => {
+  if (selectedOrder.value) {
+    return {
+      to: { path: '/equipment', query: { work_order: selectedOrder.value.id } },
+      label: '进入设备监测',
+      hint: `工单 ${selectedOrder.value.order_no} 已定位，下一步进入设备加工监测并根据刀具磨损与寿命触发换刀。`,
+    }
+  }
+  return {
+    to: '/equipment',
+    label: '设备监测',
+    hint: '工单下达后进入设备加工与监测，形成刀具磨损和寿命信号。',
+  }
+})
 const pageMode = computed(() => {
   if (route.query.view === 'create') return 'create'
   if (route.query.view === 'detail' || selectedId.value) return 'detail'
@@ -142,7 +158,7 @@ async function loadTimeline() {
   try {
     timeline.value = await api.workOrderTimeline(selectedId.value)
     if (!taskForm.cargo_name) {
-      taskForm.cargo_name = timeline.value.work_order.title
+      taskForm.cargo_name = '刀具'
       taskForm.priority = timeline.value.work_order.priority
     }
   } catch (error) {
@@ -256,11 +272,11 @@ async function addTask() {
     await api.addWorkOrderTask(selectedOrder.value.id, {
       pickup_node_id: Number(taskForm.pickup_node_id),
       dropoff_node_id: Number(taskForm.dropoff_node_id),
-      cargo_name: taskForm.cargo_name || selectedOrder.value.title,
+      cargo_name: taskForm.cargo_name || '刀具',
       cargo_weight: Number(taskForm.cargo_weight),
       priority: Number(taskForm.priority),
     })
-    emit('notify', { message: '运输任务已创建' })
+    emit('notify', { message: '刀具运输任务已创建' })
     await Promise.all([loadOrders(), loadTimeline()])
   } catch (error) {
     emit('notify', { message: error.message, type: 'error' })
@@ -302,7 +318,7 @@ onMounted(async () => {
 
 <template>
   <div class="workorder-page">
-    <InkPageSummary v-if="pageMode === 'center'" title="工单进度" icon="scroll" image="/ink-work-orders.webp" :metrics="orderSummary" class="workorder-summary" />
+<InkPageSummary v-if="pageMode === 'center'" title="工单进度" icon="scroll" image="/ink-work-orders.webp" :metrics="orderSummary" class="workorder-summary" />
     <section v-if="pageMode !== 'detail'" class="workorder-entry-menu">
       <button type="button" class="workorder-mode-card" :class="{ active: pageMode === 'create' }" @click="switchWorkOrderMode('create')">
         <span class="workorder-mode-icon"><WuxiaIcon name="blade" /></span>
@@ -390,6 +406,10 @@ onMounted(async () => {
         </div>
         <div class="panel-body">
           <div v-if="selectedOrder.block_reason" class="notice warning mb-16"><strong>当前阻塞：</strong>{{ selectedOrder.block_reason }}</div>
+          <div class="workorder-workflow-note mb-16">
+            <span>当前工单链路：加工执行 → 设备状态监测 → 刀具磨损 / 寿命判断 → 换刀建议与换刀记录</span>
+            <RouterLink class="btn btn-sm btn-primary" :to="{ path: '/equipment', query: { work_order: selectedOrder.id } }">进入设备监测 →</RouterLink>
+          </div>
           <div class="grid order-metrics">
             <InkMetric label="工单状态" icon="scroll" tone="indigo"><StatusBadge :status="selectedOrder.status" :label="selectedOrder.status_display" /></InkMetric>
             <InkMetric label="质检状态" icon="lens" tone="violet"><StatusBadge :status="selectedOrder.quality_status" :label="selectedOrder.quality_status_display" /></InkMetric>
@@ -445,13 +465,13 @@ onMounted(async () => {
 
             <section class="subpanel task-create-subpanel">
               <div class="task-create-head">
-                <div class="subpanel-title">新增运输任务</div>
+                <div class="subpanel-title">新增刀具运输任务</div>
                 <RouterLink class="task-queue-link" to="/dispatch">前往调度中心 →</RouterLink>
               </div>
               <div class="form-grid single mt-12">
-                <div class="field"><label>取货点</label><select v-model="taskForm.pickup_node_id" class="select"><option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
-                <div class="field"><label>放货点</label><select v-model="taskForm.dropoff_node_id" class="select"><option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option></select></div>
-                <div class="field"><label>货物名称</label><input v-model="taskForm.cargo_name" class="input" /></div>
+                <div class="field"><label>取货点</label><select v-model="taskForm.pickup_node_id" class="select"><option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option></select></div>
+                <div class="field"><label>放货点</label><select v-model="taskForm.dropoff_node_id" class="select"><option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option></select></div>
+                <div class="field"><label>刀具名称</label><input v-model="taskForm.cargo_name" class="input" placeholder="例如：硬质合金立铣刀" /></div>
                 <div class="field"><label>重量 (kg)</label><input v-model.number="taskForm.cargo_weight" class="input" type="number" min="0.1" step="0.1" /></div>
               </div>
               <button class="btn btn-primary btn-block mt-12" :disabled="busy === 'task'" @click="addTask">{{ busy === 'task' ? '正在创建...' : '加入运输队列' }}</button>
@@ -514,7 +534,7 @@ onMounted(async () => {
                 <span class="cell-sub">{{ formatTime(record.created_at) }}</span>
               </div>
               <InkEmptyState v-if="!timeline?.equipment_diagnoses?.length" image="inspection" title="暂无设备诊断记录" compact />
-              <RouterLink class="link-btn mt-12" to="/equipment">前往设备监测</RouterLink>
+              <RouterLink class="link-btn mt-12" :to="{ path: '/equipment', query: { work_order: selectedOrder.id } }">前往设备监测</RouterLink>
             </section>
           </div>
         </div>
@@ -527,6 +547,9 @@ onMounted(async () => {
 .workorder-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
 .workorder-page { display: grid; gap: 14px; }
 .workorder-summary { margin-bottom: 0; }
+.workorder-page > .tool-flow { margin-bottom: 0; }
+.workorder-workflow-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border: 1px solid var(--accent-line); border-radius: 10px; color: var(--text-soft); background: var(--nav-active-bg); font-size: 12px; line-height: 1.55; }
+@media (max-width: 760px) { .workorder-workflow-note { align-items: flex-start; flex-direction: column; } }
 .workorder-entry-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .workorder-mode-card { display: flex; align-items: center; gap: 13px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--glass); color: inherit; text-align: left; box-shadow: var(--shadow); backdrop-filter: blur(14px); transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-mode-card:hover { border-color: var(--accent-line); background: var(--card-bg); transform: translateY(-1px); }

@@ -3,6 +3,7 @@ import { computed, KeepAlive, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { api } from './api'
 import WuxiaIcon from './components/WuxiaIcon.vue'
+import ToolWorkflowNav from './components/ToolWorkflowNav.vue'
 
 const route = useRoute()
 const loading = ref(true)
@@ -18,7 +19,7 @@ const toast = ref(null)
 const sidebarCollapsed = ref(false)
 let pollTimer = null
 let toastTimer = null
-const liveRoutes = new Set(['workbench', 'dispatch', 'tasks', 'map', 'twin', 'agvs'])
+const liveRoutes = new Set(['workbench', 'dispatch', 'tasks', 'twin', 'agvs'])
 
 try {
   sidebarCollapsed.value = window.localStorage.getItem('agv-sidebar-collapsed') === '1'
@@ -48,96 +49,119 @@ function toggleTheme() {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark')
 }
 
-const navigation = [
-  { path: '/workbench', label: '工作台', icon: 'blade' },
-  { path: '/dashboard', label: '生产总览', icon: 'fan' },
+const navigationSections = [
   {
-    path: '/forecast',
-    label: '预测与计划',
-    icon: 'abacus',
-    legacyPaths: ['/plans'],
-    tabs: [
-      { path: '/forecast', label: '订单预测', step: 'forecast' },
-      { path: '/forecast', label: '生产计划', step: 'plan' },
+    label: '主链路',
+    showLabel: false,
+    items: [
+      { id: 'workbench', to: '/workbench', label: '工作台', icon: 'blade', group: '总览', match: (route) => route.path === '/workbench' },
+      {
+        id: 'forecast',
+        to: '/forecast',
+        label: '刀具订单预测',
+        icon: 'abacus',
+        group: '主链路',
+        match: (route) => route.path === '/forecast' && !['plan', 'routes', 'schedule'].includes(String(route.query.step || '')),
+      },
+      {
+        id: 'plan',
+        to: { path: '/forecast', query: { step: 'plan' } },
+        label: '生产计划',
+        icon: 'calendar',
+        group: '主链路',
+        match: (route) => (route.path === '/forecast' && ['plan', 'routes', 'schedule'].includes(String(route.query.step || ''))) || route.path === '/plans',
+      },
+      { id: 'work-orders', to: '/work-orders', label: '加工工单', icon: 'scroll', group: '主链路', match: (route) => route.path === '/work-orders' },
+      {
+        id: 'equipment',
+        to: '/equipment',
+        label: '设备监测',
+        icon: 'insert',
+        group: '主链路',
+        match: (route) => route.path === '/equipment',
+      },
+      {
+        id: 'tools',
+        to: '/tool-change',
+        label: '换刀建议',
+        icon: 'blade',
+        group: '主链路',
+        match: (route) => route.path === '/tool-change' || route.path === '/tool-archive',
+      },
+      {
+        id: 'tasks',
+        to: { path: '/tasks', query: { scope: 'tool' } },
+        label: '运输任务',
+        icon: 'cart',
+        group: '主链路',
+        match: (route) => route.path === '/tasks',
+      },
+      {
+        id: 'dispatch',
+        to: { path: '/dispatch', query: { scope: 'tool' } },
+        label: 'AGV 调度',
+        icon: 'dart',
+        group: '主链路',
+        match: (route) => route.path === '/dispatch',
+      },
+      { id: 'twin', to: '/twin', label: '三维地图', icon: 'fan', group: '主链路', match: (route) => ['/twin', '/map'].includes(route.path) },
     ],
   },
-  { path: '/work-orders', label: '生产工单', icon: 'scroll' },
   {
-    path: '/dispatch',
-    label: '调度执行',
-    icon: 'dart',
-    tabs: [
-      { path: '/dispatch', label: 'AGV 调度' },
-      { path: '/tasks', label: '运输任务' },
-      { path: '/map', label: '三维地图' },
-      { path: '/twin', label: '三维孪生' },
-      { path: '/agvs', label: 'AGV 管理' },
+    label: '其他功能',
+    items: [
+      { id: 'dashboard', to: '/dashboard', label: '生产总览', icon: 'compass', group: '其他功能', match: (route) => route.path === '/dashboard' },
+      { id: 'vision', to: '/vision', label: '视觉质检', icon: 'lens', group: '其他功能', match: (route) => route.path === '/vision' },
+      { id: 'agvs', to: '/agvs', label: 'AGV 管理', icon: 'wheel', group: '其他功能', match: (route) => route.path === '/agvs' },
+      { id: 'alerts', to: '/alerts', label: '告警中心', icon: 'bell', group: '其他功能', match: (route) => route.path === '/alerts' },
+      { id: 'master-data', to: '/master-data', label: '基础数据', icon: 'book', group: '其他功能', match: (route) => route.path === '/master-data' },
     ],
   },
-  {
-    path: '/equipment',
-    label: '质量与设备',
-    icon: 'insert',
-    tabs: [
-      { path: '/equipment', label: '设备监测' },
-      { path: '/vision', label: '物件质量检测' },
-      { path: '/tool-archive', label: '刃迹 · 刀具档案' },
-    ],
-  },
-  { path: '/alerts', label: '告警中心', icon: 'bell' },
-  { path: '/master-data', label: '基础数据', icon: 'book' },
 ]
 
+const sidebarSections = computed(() => navigationSections
+  .filter((section) => section.showInSidebar !== false)
+  .map((section) => section.label === '主链路'
+    ? { ...section, items: section.items.filter((item) => item.id === 'workbench') }
+    : section))
+const flatNavigation = navigationSections.flatMap((section) => section.items)
 const navigationMemory = ref({})
 try {
-  const stored = JSON.parse(
-    window.sessionStorage.getItem('agv-navigation-memory') || '{}',
-  )
+  const stored = JSON.parse(window.sessionStorage.getItem('agv-navigation-memory') || '{}')
   navigationMemory.value = stored && typeof stored === 'object' ? stored : {}
 } catch {
   navigationMemory.value = {}
 }
-
 function navigationTarget(item) {
-  return navigationMemory.value[item.path] || item.path
+  return navigationMemory.value[item.id] || item.to
 }
+const currentNavItem = computed(() => flatNavigation.find((item) => item.match(route)))
+const isNavActive = (item) => item.match(route)
+const workflowNavRoutes = new Set(['forecast', 'work-orders', 'equipment', 'tool-change', 'tool-archive', 'tasks', 'dispatch', 'twin', 'vision'])
+const showWorkflowNav = computed(() => workflowNavRoutes.has(String(route.name || '')))
 
 const currentTitle = computed(() => {
   if (route.path === '/vision' && route.query.step === 'result') return '检测结果'
   if (route.path === '/equipment' && route.query.step === 'result') return '诊断结果'
-  if (route.path === '/forecast' && route.query.step === 'routes') return '路线配置'
-  if (route.path === '/forecast' && route.query.step === 'result') return '预测结果'
-  if (route.path === '/forecast' && route.query.step === 'plan') return '生产计划'
-  if (route.path === '/forecast' && route.query.step === 'schedule') return '生产排程'
+  if (route.path === '/forecast' && route.query.step === 'routes') return '刀具运输路线配置'
+  if (route.path === '/forecast' && route.query.step === 'result') return '刀具订单预测结果'
+  if (route.path === '/forecast' && route.query.step === 'plan') return '刀具生产计划'
+  if (route.path === '/forecast' && route.query.step === 'schedule') return '刀具生产计划排程'
   if (route.path === '/work-orders' && route.query.view === 'create') return '新建生产工单'
   if (route.path === '/work-orders' && route.query.work_order) return '工单详情'
   return route.meta.title || '运营平台'
 })
 const immersiveRoute = computed(() => route.meta.immersive === true)
-const currentNavItem = computed(() =>
-  navigation.find((item) =>
-    item.path === route.path
-    || item.legacyPaths?.includes(route.path)
-    || item.tabs?.some((tab) => tab.path === route.path)))
-const currentSectionTab = computed(() =>
-  currentNavItem.value?.tabs?.find((tab) => {
-    if (route.path === '/plans') return tab.step === 'plan'
-    if (tab.path !== route.path) return false
-    if (!tab.step) return true
-    const activeStep = route.query.step === 'routes' || route.query.step === 'schedule'
-      ? 'plan'
-      : route.query.step === 'result'
-        ? 'forecast'
-        : String(route.query.step || 'forecast')
-    return tab.step === activeStep
-  }))
-const currentGroup = computed(() => currentNavItem.value?.label || '业务中心')
+const currentSectionTab = computed(() => currentNavItem.value?.tabs?.find((tab) =>
+  tab.path === route.path && (tab.tab == null || String(route.query.tab || '') === tab.tab),
+))
+const currentGroup = computed(() => currentNavItem.value?.group || '业务中心')
 
 watch(
   [() => route.fullPath, currentNavItem],
   ([fullPath, item]) => {
     if (!item) return
-    navigationMemory.value = { ...navigationMemory.value, [item.path]: fullPath }
+    navigationMemory.value = { ...navigationMemory.value, [item.id]: fullPath }
     try {
       window.sessionStorage.setItem('agv-navigation-memory', JSON.stringify(navigationMemory.value))
     } catch {
@@ -147,6 +171,7 @@ watch(
   { immediate: true },
 )
 
+
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
@@ -154,7 +179,6 @@ function toggleSidebar() {
 const sharedProps = computed(() => {
   if (route.name === 'workbench') return { tasks: tasks.value, loading: loading.value }
   if (route.name === 'dispatch') return { tasks: tasks.value, agvs: agvs.value, nodes: mapData.value.nodes || [], online: online.value }
-  if (route.name === 'map') return { mapData: mapData.value, tasks: tasks.value }
   if (route.name === 'tasks') return { tasks: tasks.value, nodes: mapData.value.nodes || [] }
   if (route.name === 'agvs') return { agvs: agvs.value }
   return {}
@@ -203,7 +227,10 @@ onMounted(() => {
   configurePolling()
 })
 
-watch(() => route.name, configurePolling)
+watch(() => route.name, (name, previous) => {
+  configurePolling()
+  if (previous) loadAll(true)
+})
 
 watch(sidebarCollapsed, (collapsed) => {
   try {
@@ -265,18 +292,23 @@ onUnmounted(() => {
             <span aria-hidden="true">{{ sidebarCollapsed ? '›' : '‹' }}</span>
           </button>
         </div>
-        <nav class="sidebar-nav">
-          <RouterLink
-            v-for="item in navigation"
-            :key="item.path"
-            :to="navigationTarget(item)"
-            class="nav-item"
-            :class="{ active: currentNavItem?.path === item.path }"
-            :title="item.label"
-            :aria-label="item.label"
-          >
-            <span class="nav-icon"><WuxiaIcon :name="item.icon" /></span><span class="nav-text">{{ item.label }}</span>
-          </RouterLink>
+        <nav class="sidebar-nav" aria-label="业务流程导航">
+          <template v-for="section in sidebarSections" :key="section.label">
+            <div v-if="section.showLabel !== false" class="nav-section-label">{{ section.label }}</div>
+            <RouterLink
+              v-for="item in section.items"
+              :key="item.id"
+              :to="navigationTarget(item)"
+              class="nav-item"
+              active-class="nav-route-active"
+              exact-active-class="nav-route-exact"
+              :class="{ active: isNavActive(item), 'home-nav': item.id === 'workbench' }"
+              :title="item.label"
+              :aria-label="item.label"
+            >
+              <span class="nav-icon"><WuxiaIcon :name="item.icon" /></span><span class="nav-text">{{ item.label }}</span>
+            </RouterLink>
+          </template>
         </nav>
         <div class="sidebar-foot">
           <strong>
@@ -303,18 +335,9 @@ onUnmounted(() => {
             </div>
           </header>
 
-          <nav v-if="currentNavItem?.tabs?.length" class="section-tabs" aria-label="当前业务模块">
-            <RouterLink
-              v-for="tab in currentNavItem.tabs"
-              :key="`${tab.path}-${tab.step || tab.label}`"
-              :to="tab.step ? { path: tab.path, query: tab.step === 'forecast' ? {} : { step: tab.step } } : tab.path"
-              class="section-tab"
-              :class="{ active: currentSectionTab === tab }"
-            >
-              {{ tab.label }}
-            </RouterLink>
-          </nav>
         </div>
+
+        <ToolWorkflowNav v-if="showWorkflowNav" />
 
         <RouterView v-slot="{ Component }">
           <KeepAlive>
@@ -447,8 +470,8 @@ onUnmounted(() => {
 }
 
 .sidebar-nav {
-  gap: 6px;
-  padding-top: 3px;
+  gap: 2px;
+  padding-top: 1px;
 }
 
 .sidebar .brand-title,
@@ -467,11 +490,39 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
+.nav-section-label {
+  margin: 12px 8px 5px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-strong);
+  color: var(--text-soft);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: .03em;
+}
+
+.nav-section-label:first-child { margin-top: 1px; padding-top: 0; border-top: none; }
+
 .sidebar-nav .nav-item {
   min-height: 48px;
   padding: 10px 12px;
   font-size: 18px;
   font-weight: 700;
+  letter-spacing: .01em;
+}
+
+.sidebar-nav .nav-item.home-nav {
+  min-height: 54px;
+  margin-bottom: 4px;
+  padding: 8px 10px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: .02em;
+}
+
+.sidebar-nav .nav-item.home-nav .nav-icon {
+  width: 34px;
+  height: 34px;
+  font-size: 19px;
 }
 
 .sidebar-nav .nav-icon {
@@ -495,6 +546,10 @@ onUnmounted(() => {
 .sidebar-nav .nav-item.router-link-active {
   color: #000;
   font-weight: 700;
+}
+
+.sidebar-nav .nav-item.home-nav.active {
+  font-weight: 900;
 }
 
 .sidebar-nav .nav-item:hover {
@@ -560,9 +615,12 @@ onUnmounted(() => {
 
   .app-shell.sidebar-collapsed .brand-copy,
   .app-shell.sidebar-collapsed .nav-text,
+  .app-shell.sidebar-collapsed .nav-section-label,
   .app-shell.sidebar-collapsed .sidebar-status-text {
     display: none;
   }
+
+  .app-shell.sidebar-collapsed .sidebar-nav { gap: 5px; }
 
   .app-shell.sidebar-collapsed .sidebar-toggle {
     margin-left: 0;

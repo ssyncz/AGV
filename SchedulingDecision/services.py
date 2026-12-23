@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import heapq
+import math
 import random
 import time
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from .models import (
 )
 
 # 单机多任务顺序优化的精确 DP 只在小规模下启用（指数复杂度）。
-# 主链路（多 AGV 调度）用的是「最优插入 + VND」，不依赖这里；
+# 主链路（多 AGV 调度）用的是「Regret 插入 + ALNS + VND」，不依赖这里；
 # 把 DP 视作可选的精确性对照实验，改小/关闭不影响主流程。
 EXACT_DP_MAX_TASKS = 10
 
@@ -37,6 +38,9 @@ DEFAULT_WAIT_WEIGHT = 0.20
 DEFAULT_DISTANCE_WEIGHT = 0.005
 DEFAULT_PRIORITY_WEIGHT = 0.02
 DEFAULT_TARDINESS_WEIGHT = 5.0
+PATH_CANDIDATE_K = 3
+PATH_CANDIDATE_LIMIT = 5
+DEFAULT_SEARCH_SEED = 20260928
 
 
 class SchedulingError(Exception):
@@ -56,6 +60,7 @@ def _sync_order_from_task(task: TransportTask, description: str = "") -> None:
 class PathResult:
     nodes: list[int]
     distance: float
+    duration: float = 0.0
 
 
 @dataclass
@@ -119,24 +124,171 @@ def build_graph() -> dict[int, list[tuple[int, float, float]]]:
     return adjacency
 
 
+def _effective_speed(speed: float | None, speed_limit: float | None) -> float:
+    """返回路段上的有效速度（米/秒）。"""
+    agv_speed = max(float(speed or 1.0), 0.1)
+    if speed_limit is None:
+        return agv_speed
+    limit = float(speed_limit)
+    if limit <= 0:
+        return agv_speed
+    return max(min(agv_speed, limit), 0.1)
+
+
+def _edge_cost(distance: float, speed_limit: float | None, speed: float | None) -> float:
+    """Dijkstra 的边权：speed 为空时按距离，否则按真实行驶时间。"""
+    if speed is None:
+        return float(distance)
+    return float(distance) / _effective_speed(speed, speed_limit)
+
+
+def _edge_attributes(
+    graph: dict[int, list[tuple[int, float, float]]],
+    start: int,
+    end: int,
+    speed: float | None = None,
+) -> tuple[float, float | None]:
+    candidates = [item for item in graph.get(start, []) if item[0] == end]
+    if not candidates:
+        return 0.1, None
+    if speed is None:
+        edge = min(
+            candidates,
+            key=lambda item: (float(item[1]), float(item[2] if item[2] is not None else 0.0)),
+        )
+    else:
+        edge = min(
+            candidates,
+            key=lambda item: (_edge_cost(item[1], item[2], speed), float(item[1])),
+        )
+    return float(edge[1]), edge[2]
+
+
+def _path_from_nodes(
+    graph: dict[int, list[tuple[int, float, float]]],
+    nodes: list[int],
+    speed: float | None = None,
+) -> PathResult:
+    distance = 0.0
+    duration = 0.0
+    for start, end in zip(nodes, nodes[1:]):
+        edge_distance, speed_limit = _edge_attributes(graph, start, end, speed)
+        distance += edge_distance
+        if speed is not None:
+            duration += edge_distance / _effective_speed(speed, speed_limit)
+    return PathResult(list(nodes), round(distance, 3), round(duration, 3))
+
+
 class GraphRouter:
-    """带最短路径缓存的 Dijkstra 路由器。"""
+    """带路径缓存的路由器。
 
-    def __init__(self, graph: dict[int, list[tuple[int, float, float]]]):
+    - ``speed=None``：沿用旧行为，按道路距离求最短路；
+    - 传入 AGV 速度：按 ``distance / min(agv.speed, speed_limit)`` 求最快路径；
+    - ``k_shortest_paths`` / ``task_path_candidates`` 提供备选路径，供冲突时绕行。
+    """
+
+    def __init__(
+        self,
+        graph: dict[int, list[tuple[int, float, float]]],
+        speed: float | None = None,
+    ):
         self.graph = graph
-        self.cache: dict[tuple[int, int], PathResult] = {}
+        self.default_speed = speed
+        self.cache: dict[tuple[int, int, float | None], PathResult] = {}
+        self.k_cache: dict[tuple[int, int, int, float | None], list[PathResult]] = {}
+        self.task_cache: dict[tuple[int, int, int, int | None, float | None, int, int], list[PathResult]] = {}
+        self._processing_nodes_cache: list[int] | None = None
+        self._processing_cache: dict[tuple[int, int, float | None], int | None] = {}
 
-    def path(self, start: int, end: int) -> PathResult:
-        key = (start, end)
+    @staticmethod
+    def _speed_key(speed: float | None) -> float | None:
+        if speed is None:
+            return None
+        return round(max(float(speed), 0.1), 4)
+
+    def processing_node_ids(self) -> list[int]:
+        """返回设备主数据绑定到地图的可用机床节点。"""
+        if self._processing_nodes_cache is None:
+            from Operations.models import Equipment
+
+            active_nodes = {
+                node.code: node.id
+                for node in MapNode.objects.filter(is_active=True)
+            }
+            equipment_rows = (
+                Equipment.objects.exclude(
+                    status__in=[Equipment.Status.OFFLINE, Equipment.Status.MAINTENANCE]
+                )
+                .exclude(equipment_type="tool_crib")
+                .exclude(code="TOOL-CRIB")
+                .order_by("code")
+            )
+            node_ids: list[int] = []
+            for equipment in equipment_rows:
+                metadata = equipment.metadata if isinstance(equipment.metadata, dict) else {}
+                mapped_code = str(metadata.get("map_node") or "").strip()
+                node_id = active_nodes.get(mapped_code)
+                if node_id is not None and node_id not in node_ids:
+                    node_ids.append(node_id)
+            self._processing_nodes_cache = node_ids
+        return list(self._processing_nodes_cache)
+
+    def best_processing_node(
+        self,
+        pickup: int,
+        dropoff: int,
+        speed: float | None = None,
+    ) -> int | None:
+        """在取货点之后选择总行程最优的机床节点作为中间加工站点。"""
+        speed = self.default_speed if speed is None else speed
+        key = (pickup, dropoff, self._speed_key(speed))
+        if key in self._processing_cache:
+            return self._processing_cache[key]
+
+        candidates = [
+            node_id
+            for node_id in self.processing_node_ids()
+            if node_id not in {pickup, dropoff}
+        ]
+        best: tuple[tuple[float, float, int], int] | None = None
+        for node_id in candidates:
+            try:
+                to_machine = self.path(pickup, node_id, speed=speed)
+                to_dropoff = self.path(node_id, dropoff, speed=speed)
+            except SchedulingError:
+                continue
+            priority = to_machine.duration + to_dropoff.duration
+            score = (round(priority, 9), round(to_machine.distance + to_dropoff.distance, 9), node_id)
+            if best is None or score < best[0]:
+                best = (score, node_id)
+        selected = best[1] if best else None
+        self._processing_cache[key] = selected
+        return selected
+
+    def path(self, start: int, end: int, speed: float | None = None) -> PathResult:
+        speed = self.default_speed if speed is None else speed
+        key = (start, end, self._speed_key(speed))
         if key not in self.cache:
-            self.cache[key] = self._dijkstra(start, end)
+            self.cache[key] = self._dijkstra(start, end, speed=speed)
         return self.cache[key]
 
-    def _dijkstra(self, start: int, end: int) -> PathResult:
+    def _dijkstra(
+        self,
+        start: int,
+        end: int,
+        speed: float | None = None,
+        removed_nodes: set[int] | None = None,
+        removed_edges: set[tuple[int, int]] | None = None,
+    ) -> PathResult:
+        speed = self.default_speed if speed is None else speed
         if start == end:
-            return PathResult([start], 0.0)
+            return PathResult([start], 0.0, 0.0)
         if start not in self.graph or end not in self.graph:
             raise SchedulingError(f"地图节点 {start} 或 {end} 不可达。")
+        removed_nodes = set(removed_nodes or ())
+        removed_edges = set(removed_edges or ())
+        if start in removed_nodes or end in removed_nodes:
+            raise SchedulingError("起点和终点之间没有可用路径。")
 
         distances = {start: 0.0}
         previous: dict[int, int] = {}
@@ -150,8 +302,10 @@ class GraphRouter:
             visited.add(current)
             if current == end:
                 break
-            for neighbor, edge_distance, _speed_limit in self.graph.get(current, []):
-                next_distance = current_distance + edge_distance
+            for neighbor, edge_distance, speed_limit in self.graph.get(current, []):
+                if neighbor in removed_nodes or (current, neighbor) in removed_edges:
+                    continue
+                next_distance = current_distance + _edge_cost(edge_distance, speed_limit, speed)
                 if next_distance < distances.get(neighbor, float("inf")):
                     distances[neighbor] = next_distance
                     previous[neighbor] = current
@@ -164,7 +318,124 @@ class GraphRouter:
         while nodes[-1] != start:
             nodes.append(previous[nodes[-1]])
         nodes.reverse()
-        return PathResult(nodes, round(distances[end], 3))
+        return _path_from_nodes(self.graph, nodes, speed)
+
+    def k_shortest_paths(
+        self,
+        start: int,
+        end: int,
+        k: int = PATH_CANDIDATE_K,
+        speed: float | None = None,
+    ) -> list[PathResult]:
+        """Yen 算法返回前 k 条无环候选路径，按当前代价升序。"""
+        speed = self.default_speed if speed is None else speed
+        k = max(1, int(k))
+        key = (start, end, k, self._speed_key(speed))
+        if key in self.k_cache:
+            return list(self.k_cache[key])
+
+        first = self._dijkstra(start, end, speed=speed)
+        accepted = [first]
+        if k == 1 or start == end:
+            self.k_cache[key] = accepted
+            return list(accepted)
+
+        candidate_heap: list[tuple[float, tuple[int, ...], PathResult]] = []
+        seen = {tuple(first.nodes)}
+        while len(accepted) < k:
+            previous_path = accepted[-1]
+            for index in range(len(previous_path.nodes) - 1):
+                spur_node = previous_path.nodes[index]
+                root_path = previous_path.nodes[: index + 1]
+                removed_edges = set()
+                for path in accepted:
+                    if (
+                        len(path.nodes) > index + 1
+                        and path.nodes[: index + 1] == root_path
+                    ):
+                        removed_edges.add((path.nodes[index], path.nodes[index + 1]))
+                removed_nodes = set(root_path[:-1])
+                try:
+                    spur_path = self._dijkstra(
+                        spur_node,
+                        end,
+                        speed=speed,
+                        removed_nodes=removed_nodes,
+                        removed_edges=removed_edges,
+                    )
+                except SchedulingError:
+                    continue
+                total_nodes = root_path[:-1] + spur_path.nodes
+                signature = tuple(total_nodes)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                candidate = _path_from_nodes(self.graph, total_nodes, speed)
+                priority = candidate.duration if speed is not None else candidate.distance
+                heapq.heappush(candidate_heap, (round(priority, 9), signature, candidate))
+            if not candidate_heap:
+                break
+            _, _, next_path = heapq.heappop(candidate_heap)
+            accepted.append(next_path)
+
+        self.k_cache[key] = accepted
+        return list(accepted)
+
+    def task_path_candidates(
+        self,
+        start: int,
+        pickup: int,
+        dropoff: int,
+        speed: float | None = None,
+        k: int | None = None,
+        limit: int | None = None,
+        via_node: int | None = None,
+    ) -> list[PathResult]:
+        """组合“起点→取货点→中间加工机床→放货点”的候选路线。"""
+        speed = self.default_speed if speed is None else speed
+        k = PATH_CANDIDATE_K if k is None else max(1, int(k))
+        limit = PATH_CANDIDATE_LIMIT if limit is None else max(1, int(limit))
+        key = (start, pickup, dropoff, via_node, self._speed_key(speed), k, limit)
+        if key in self.task_cache:
+            return list(self.task_cache[key])
+
+        points = [start, pickup]
+        if via_node is not None and via_node not in {pickup, dropoff}:
+            points.append(via_node)
+        points.append(dropoff)
+
+        combinations = [PathResult([points[0]], 0.0, 0.0)]
+        for leg_start, leg_end in zip(points, points[1:]):
+            if leg_start == leg_end:
+                leg_options = [PathResult([leg_start], 0.0, 0.0)]
+            else:
+                leg_options = self.k_shortest_paths(
+                    leg_start, leg_end, k=k, speed=speed
+                )
+            next_combinations: list[PathResult] = []
+            seen_leg: set[tuple[int, ...]] = set()
+            for base in combinations:
+                for leg in leg_options:
+                    combined = _join_paths(base, leg)
+                    signature = tuple(combined.nodes)
+                    if signature in seen_leg:
+                        continue
+                    seen_leg.add(signature)
+                    next_combinations.append(combined)
+            combinations = next_combinations
+
+        candidates = combinations
+        candidates.sort(
+            key=lambda item: (
+                item.duration if speed is not None else item.distance,
+                item.distance,
+                len(item.nodes),
+            )
+        )
+        simple = [item for item in candidates if len(set(item.nodes)) == len(item.nodes)]
+        selected = (simple or candidates)[:limit]
+        self.task_cache[key] = selected
+        return list(selected)
 
 
 def shortest_path(graph, start: int, end: int) -> PathResult:
@@ -177,109 +448,216 @@ def _join_paths(first: PathResult, second: PathResult) -> PathResult:
         nodes = first.nodes + second.nodes[1:]
     else:
         nodes = first.nodes + second.nodes
-    return PathResult(nodes, round(first.distance + second.distance, 3))
+    return PathResult(
+        nodes,
+        round(first.distance + second.distance, 3),
+        round(first.duration + second.duration, 3),
+    )
 
 
 def _segment_distance(graph, start: int, end: int) -> float:
-    candidates = [item[1] for item in graph.get(start, []) if item[0] == end]
-    return min(candidates) if candidates else 0.1
+    return _edge_attributes(graph, start, end)[0]
+
+
+def _segment_travel_seconds(graph, start: int, end: int, speed: float) -> float:
+    edge_distance, speed_limit = _edge_attributes(graph, start, end, speed)
+    return edge_distance / _effective_speed(speed, speed_limit)
+
+
+@dataclass
+class ReservationTable:
+    """节点与无向边的占用时间窗，用于多车避碰。"""
+
+    nodes: dict[int, list[dict]] = field(default_factory=dict)
+    edges: dict[tuple[int, int], list[dict]] = field(default_factory=dict)
+
+    def clone(self) -> "ReservationTable":
+        return ReservationTable(
+            nodes={
+                node_id: [dict(interval) for interval in intervals]
+                for node_id, intervals in self.nodes.items()
+            },
+            edges={
+                edge_key: [dict(interval) for interval in intervals]
+                for edge_key, intervals in self.edges.items()
+            },
+        )
+
+
+def _edge_key(start: int, end: int) -> tuple[int, int]:
+    return (start, end) if start <= end else (end, start)
+
 
 def _resolve_node_wait(
-    reservations: dict[int, list[dict]],
+    reservations: ReservationTable | dict[int, list[dict]],
     node_id: int,
     arrival: datetime,
     agv_id: int,
     task_id: int,
 ) -> float:
-    proposed_start = arrival
-    proposed_end = arrival + timedelta(seconds=SAFETY_GAP_SECONDS)
-    for interval in sorted(reservations.get(node_id, []), key=lambda item: item["start"]):
+    table = reservations if isinstance(reservations, ReservationTable) else ReservationTable(nodes=reservations)
+    proposed = arrival
+    proposed_end = proposed + timedelta(seconds=SAFETY_GAP_SECONDS)
+    for interval in sorted(table.nodes.get(node_id, []), key=lambda item: item["start"]):
         if interval["agv_id"] == agv_id and interval["task_id"] == task_id:
             continue
-        overlaps = proposed_start <= interval["end"] and proposed_end >= interval["start"]
-        if overlaps:
-            proposed_start = max(
-                proposed_start, interval["end"] + timedelta(seconds=SAFETY_GAP_SECONDS)
+        if proposed <= interval["end"] and proposed_end >= interval["start"]:
+            proposed = max(
+                proposed,
+                interval["end"] + timedelta(seconds=SAFETY_GAP_SECONDS),
             )
-            proposed_end = proposed_start + timedelta(seconds=SAFETY_GAP_SECONDS)
-    return max(0.0, (proposed_start - arrival).total_seconds())
+            proposed_end = proposed + timedelta(seconds=SAFETY_GAP_SECONDS)
+    return max(0.0, (proposed - arrival).total_seconds())
 
 
 def _reserve_node(
-    reservations: dict[int, list[dict]],
+    reservations: ReservationTable,
     node_id: int,
     start: datetime,
     end: datetime,
     agv_id: int,
     task_id: int,
 ) -> None:
-    reservations.setdefault(node_id, []).append(
+    reservations.nodes.setdefault(node_id, []).append(
         {"start": start, "end": end, "agv_id": agv_id, "task_id": task_id}
     )
 
 
-def _plan_task_route(
+def _resolve_edge_wait(
+    reservations: ReservationTable,
+    start_node: int,
+    end_node: int,
+    departure: datetime,
+    travel_seconds: float,
+    agv_id: int,
+    task_id: int,
+) -> float:
+    intervals = reservations.edges.get(_edge_key(start_node, end_node), [])
+    if not intervals:
+        return 0.0
+    blocked_seconds = max(travel_seconds, 0.0) + SAFETY_GAP_SECONDS
+    proposed = departure
+    proposed_end = proposed + timedelta(seconds=blocked_seconds)
+    for interval in sorted(intervals, key=lambda item: item["start"]):
+        if interval["agv_id"] == agv_id and interval["task_id"] == task_id:
+            continue
+        if proposed <= interval["end"] and proposed_end >= interval["start"]:
+            proposed = max(
+                proposed,
+                interval["end"] + timedelta(seconds=SAFETY_GAP_SECONDS),
+            )
+            proposed_end = proposed + timedelta(seconds=blocked_seconds)
+    return max(0.0, (proposed - departure).total_seconds())
+
+
+def _reserve_edge(
+    reservations: ReservationTable,
+    start_node: int,
+    end_node: int,
+    start: datetime,
+    end: datetime,
+    agv_id: int,
+    task_id: int,
+) -> None:
+    reservations.edges.setdefault(_edge_key(start_node, end_node), []).append(
+        {"start": start, "end": end, "agv_id": agv_id, "task_id": task_id}
+    )
+
+
+def _plan_task_route_with_path(
     agv: AGV,
     task: TransportTask,
     router: GraphRouter,
+    path: PathResult,
     base_time: datetime,
-    reservations: dict[int, list[dict]],
-    start_node_id: int | None = None,
-) -> tuple[dict, datetime, dict[int, list[dict]], float, float]:
-    """规划单任务路线，并返回路线、完成时间、预约表、距离和等待时间。"""
-    start_node = start_node_id if start_node_id is not None else agv.current_node_id
-    to_pickup = router.path(start_node, task.pickup_node_id)
-    to_dropoff = router.path(task.pickup_node_id, task.dropoff_node_id)
-    path = _join_paths(to_pickup, to_dropoff)
+    reservations: ReservationTable,
+    start_node: int,
+    detail: bool = True,
+) -> tuple[dict, datetime, ReservationTable, float, float]:
+    """对一条既定节点序列做节点/边预约仿真。"""
     speed = max(agv.speed, 0.1)
+    updated = reservations.clone()
     cursor = base_time
     current_node = path.nodes[0]
-    timeline = []
-    waits = []
-    legs = []
-    updated_reservations = copy.deepcopy(reservations)
+    timeline: list[dict] = []
+    waits: list[dict] = []
+    legs: list[dict] = []
+    total_wait = 0.0
 
-    start_wait = _resolve_node_wait(
-        updated_reservations, current_node, cursor, agv.id, task.id
-    )
+    start_wait = _resolve_node_wait(updated, current_node, cursor, agv.id, task.id)
     if start_wait > 0:
-        waits.append({
-            "node_id": current_node,
-            "seconds": round(start_wait, 2),
-            "reason": "始发避碰等待",
-        })
+        total_wait += start_wait
+        if detail:
+            waits.append({
+                "node_id": current_node,
+                "seconds": round(start_wait, 2),
+                "reason": "始发避碰等待",
+            })
         cursor += timedelta(seconds=start_wait)
+    start_departure = cursor + timedelta(seconds=SAFETY_GAP_SECONDS)
     _reserve_node(
-        updated_reservations,
+        updated,
         current_node,
         cursor,
-        cursor + timedelta(seconds=SAFETY_GAP_SECONDS),
+        start_departure,
         agv.id,
         task.id,
     )
-    timeline.append({
-        "node_id": current_node,
-        "arrival_seconds": 0.0,
-        "departure_seconds": round(start_wait + SAFETY_GAP_SECONDS, 2),
-        "wait_seconds": round(start_wait, 2),
-    })
+    if detail:
+        timeline.append({
+            "node_id": current_node,
+            "arrival_seconds": 0.0,
+            "departure_seconds": round((start_departure - base_time).total_seconds(), 2),
+            "wait_seconds": round(start_wait, 2),
+        })
+    cursor = start_departure
 
-    elapsed = start_wait + SAFETY_GAP_SECONDS
     for next_node in path.nodes[1:]:
-        edge_distance = _segment_distance(router.graph, current_node, next_node)
-        edge_seconds = edge_distance / speed
-        arrival = cursor + timedelta(seconds=edge_seconds)
-        wait_seconds = _resolve_node_wait(
-            updated_reservations, next_node, arrival, agv.id, task.id
+        edge_distance, speed_limit = _edge_attributes(router.graph, current_node, next_node, speed)
+        travel_seconds = edge_distance / _effective_speed(speed, speed_limit)
+        edge_wait = _resolve_edge_wait(
+            updated, current_node, next_node, cursor, travel_seconds, agv.id, task.id
         )
-        if wait_seconds > 0:
-            waits.append({
-                "node_id": next_node,
-                "seconds": round(wait_seconds, 2),
-                "reason": "避碰等待",
-            })
-            arrival += timedelta(seconds=wait_seconds)
-            elapsed += wait_seconds
+        edge_departure = cursor + timedelta(seconds=edge_wait)
+        if edge_wait > 0:
+            total_wait += edge_wait
+            if detail:
+                waits.append({
+                    "node_id": current_node,
+                    "seconds": round(edge_wait, 2),
+                    "reason": "路段避碰等待",
+                })
+            if edge_departure > cursor:
+                _reserve_node(
+                    updated,
+                    current_node,
+                    cursor,
+                    edge_departure + timedelta(seconds=SAFETY_GAP_SECONDS),
+                    agv.id,
+                    task.id,
+                )
+        edge_arrival = edge_departure + timedelta(seconds=travel_seconds)
+        _reserve_edge(
+            updated,
+            current_node,
+            next_node,
+            edge_departure,
+            edge_arrival + timedelta(seconds=SAFETY_GAP_SECONDS),
+            agv.id,
+            task.id,
+        )
+
+        arrival = edge_arrival
+        node_wait = _resolve_node_wait(updated, next_node, arrival, agv.id, task.id)
+        if node_wait > 0:
+            total_wait += node_wait
+            if detail:
+                waits.append({
+                    "node_id": next_node,
+                    "seconds": round(node_wait, 2),
+                    "reason": "节点避碰等待",
+                })
+            arrival += timedelta(seconds=node_wait)
 
         service_seconds = 0.0
         if next_node == task.pickup_node_id and next_node != task.dropoff_node_id:
@@ -288,37 +666,144 @@ def _plan_task_route(
             service_seconds = max(service_seconds, UNLOADING_SECONDS)
 
         departure = arrival + timedelta(seconds=service_seconds + SAFETY_GAP_SECONDS)
-        _reserve_node(
-            updated_reservations, next_node, arrival, departure, agv.id, task.id
-        )
-        elapsed += edge_seconds + service_seconds
-        timeline.append({
-            "node_id": next_node,
-            "arrival_seconds": round(elapsed, 2),
-            "departure_seconds": round(elapsed + SAFETY_GAP_SECONDS, 2),
-            "wait_seconds": round(wait_seconds, 2),
-        })
-        legs.append({
-            "from_node": current_node,
-            "to_node": next_node,
-            "distance": round(edge_distance, 3),
-            "seconds": round(edge_seconds + wait_seconds, 2),
-        })
+        _reserve_node(updated, next_node, arrival, departure, agv.id, task.id)
+        if detail:
+            timeline.append({
+                "node_id": next_node,
+                "arrival_seconds": round((arrival - base_time).total_seconds(), 2),
+                "departure_seconds": round((departure - base_time).total_seconds(), 2),
+                "wait_seconds": round(node_wait, 2),
+            })
+            legs.append({
+                "from_node": current_node,
+                "to_node": next_node,
+                "distance": round(edge_distance, 3),
+                "seconds": round(travel_seconds + edge_wait + node_wait, 2),
+                "travel_seconds": round(travel_seconds, 2),
+                "wait_seconds": round(edge_wait + node_wait, 2),
+                "edge_wait_seconds": round(edge_wait, 2),
+                "node_wait_seconds": round(node_wait, 2),
+            })
         cursor = departure
         current_node = next_node
 
-    route = {
-        "nodes": path.nodes,
-        "legs": legs,
-        "timeline": timeline,
-        "waits": waits,
-        "pickup_node": task.pickup_node_id,
-        "dropoff_node": task.dropoff_node_id,
-        "start_node": start_node,
-    }
-    return route, cursor, updated_reservations, path.distance, sum(
-        item["seconds"] for item in waits
+    if detail:
+        route = {
+            "nodes": path.nodes,
+            "legs": legs,
+            "timeline": timeline,
+            "waits": waits,
+            "pickup_node": task.pickup_node_id,
+            "dropoff_node": task.dropoff_node_id,
+            "start_node": start_node,
+        }
+    else:
+        route = {}
+    return route, cursor, updated, path.distance, total_wait
+
+
+def _path_service_seconds(task: TransportTask, nodes: list[int]) -> float:
+    service_seconds = 0.0
+    for node in nodes[1:]:
+        node_service = 0.0
+        if node == task.pickup_node_id and node != task.dropoff_node_id:
+            node_service = LOADING_SECONDS
+        if node == task.dropoff_node_id:
+            node_service = max(node_service, UNLOADING_SECONDS)
+        service_seconds += node_service
+    return service_seconds
+
+
+def _path_earliest_finish_lower_bound(
+    task: TransportTask, path: PathResult, base_time: datetime
+) -> datetime:
+    """不考虑避碰等待时该路径的最早完成时间，用于候选路径剪枝。"""
+    elapsed = (
+        path.duration
+        + len(path.nodes) * SAFETY_GAP_SECONDS
+        + _path_service_seconds(task, path.nodes)
     )
+    return base_time + timedelta(seconds=elapsed)
+
+
+def _plan_task_route(
+    agv: AGV,
+    task: TransportTask,
+    router: GraphRouter,
+    base_time: datetime,
+    reservations: ReservationTable,
+    start_node_id: int | None = None,
+    detail: bool = True,
+) -> tuple[dict, datetime, ReservationTable, float, float]:
+    """在候选路线中选择满足约束且最早完成的一条。
+
+    普通运输任务在取货后必须经过一个最优机床节点，再前往放货点；
+    刀具配送/回收任务本身已以机床为端点，不重复插入中间加工站。
+    """
+    start_node = start_node_id if start_node_id is not None else agv.current_node_id
+    speed = max(agv.speed, 0.1)
+    via_node = None
+    if task.biz_type == TransportTask.BizType.TRANSPORT:
+        via_node = router.best_processing_node(
+            task.pickup_node_id,
+            task.dropoff_node_id,
+            speed=speed,
+        )
+    candidates = router.task_path_candidates(
+        start_node,
+        task.pickup_node_id,
+        task.dropoff_node_id,
+        speed=speed,
+        via_node=via_node,
+    )
+    candidates = sorted(
+        candidates,
+        key=lambda path: (
+            _path_earliest_finish_lower_bound(task, path, base_time),
+            path.distance,
+            len(path.nodes),
+        ),
+    )
+    best = None
+    for index, path in enumerate(candidates):
+        if best is not None:
+            next_lower_bound = _path_earliest_finish_lower_bound(
+                task, path, base_time
+            )
+            # 当前最优解已经早于下一候选路径的无等待下界，无需继续仿真。
+            if best[0][0] < next_lower_bound:
+                break
+        result = _plan_task_route_with_path(
+            agv,
+            task,
+            router,
+            path,
+            base_time,
+            reservations,
+            start_node,
+            detail=detail,
+        )
+        route, finish, updated, distance, wait_seconds = result
+        score = (finish, distance, wait_seconds)
+        if best is None or score < best[0]:
+            best = (score, result)
+    if best is None:
+        raise SchedulingError("起点和终点之间没有可用路径。")
+    result = best[1]
+    if via_node is not None and result[0]:
+        route = dict(result[0])
+        route["via_node"] = via_node
+        route["processing_node_id"] = via_node
+        processing_code = (
+            MapNode.objects.filter(pk=via_node)
+            .values_list("code", flat=True)
+            .first()
+        )
+        if processing_code:
+            route["processing_node_code"] = processing_code
+        result = (route, *result[1:])
+    return result
+
 
 def _is_agv_compatible(agv: AGV, task: TransportTask) -> bool:
     return (
@@ -336,8 +821,13 @@ def evaluate_solution(
     now: datetime,
     weights: dict[str, float] | None = None,
     allow_partial: bool = False,
+    detail: bool = True,
 ) -> ScheduleEvaluation:
-    """完整评估任务分配、执行顺序、电池约束和多车时间窗冲突。"""
+    """评估任务分配、顺序、电池约束和多车时间窗冲突。
+
+    ``detail=False`` 时不构造路线时间轴/分段明细，用于搜索阶段的候选解快速评价；
+    最终最优解再由 ``detail=True`` 重新评估并落库。
+    """
     weights = weights or {}
     agv_weight = weights.get("agv_weight", DEFAULT_AGV_WEIGHT)
     wait_weight = weights.get("wait_weight", DEFAULT_WAIT_WEIGHT)
@@ -347,7 +837,7 @@ def evaluate_solution(
     enforce_deadlines = bool(weights.get("enforce_deadlines", False))
 
     agv_map = {agv.id: agv for agv in agvs}
-    reservations: dict[int, list[dict]] = {}
+    reservations = ReservationTable()
     plans: dict[int, TaskPlan] = {}
     agv_summary: dict[int, dict] = {}
     assignments: dict[int, int] = {}
@@ -382,7 +872,13 @@ def evaluate_solution(
             release_wait = max(0.0, (planned_start - cursor).total_seconds())
             try:
                 route, finish, reservations, distance, wait_seconds = _plan_task_route(
-                    agv, task, router, planned_start, reservations, current_node
+                    agv,
+                    task,
+                    router,
+                    planned_start,
+                    reservations,
+                    current_node,
+                    detail=detail,
                 )
             except SchedulingError as exc:
                 return ScheduleEvaluation(False, message=str(exc))
@@ -443,7 +939,7 @@ def evaluate_solution(
         return ScheduleEvaluation(False, message="存在未分配任务。")
 
     finish_times = [plan.end_time for plan in plans.values()]
-    makespan = max((item - now).total_seconds() for item in finish_times)
+    makespan = max(((item - now).total_seconds() for item in finish_times), default=0.0)
     total_completion = sum((plan.end_time - now).total_seconds() for plan in plans.values())
     total_distance = sum(plan.distance for plan in plans.values())
     total_wait = sum(plan.wait_seconds for plan in plans.values())
@@ -518,6 +1014,47 @@ def _sequence_distance(
     return total
 
 
+def _leg_travel_seconds(
+    router: GraphRouter, agv: AGV, start_node: int, end_node: int
+) -> float:
+    """单台车辆顺序优化使用的真实行驶时间（含限速）。"""
+    return router.path(
+        start_node, end_node, speed=max(agv.speed, 0.1)
+    ).duration
+
+
+def _first_task_travel_seconds(
+    router: GraphRouter, agv: AGV, start_node: int, task: TransportTask
+) -> float:
+    return _leg_travel_seconds(router, agv, start_node, task.pickup_node_id) + _leg_travel_seconds(
+        router, agv, task.pickup_node_id, task.dropoff_node_id
+    )
+
+
+def _transition_travel_seconds(
+    router: GraphRouter, agv: AGV, first: TransportTask, second: TransportTask
+) -> float:
+    return _leg_travel_seconds(
+        router, agv, first.dropoff_node_id, second.pickup_node_id
+    ) + _leg_travel_seconds(router, agv, second.pickup_node_id, second.dropoff_node_id)
+
+
+def _sequence_travel_seconds(
+    router: GraphRouter, agv: AGV, tasks: list[TransportTask], order: list[int]
+) -> float:
+    if not order:
+        return 0.0
+    task_map = {task.id: task for task in tasks}
+    total = _first_task_travel_seconds(
+        router, agv, agv.current_node_id, task_map[order[0]]
+    )
+    for left, right in zip(order, order[1:]):
+        total += _transition_travel_seconds(
+            router, agv, task_map[left], task_map[right]
+        )
+    return total
+
+
 def _two_opt_single_order(
     router: GraphRouter, agv: AGV, tasks: list[TransportTask], order: list[int]
 ) -> list[int]:
@@ -532,9 +1069,9 @@ def _two_opt_single_order(
                     + list(reversed(best_order[start:end + 1]))
                     + best_order[end + 1:]
                 )
-                if _sequence_distance(router, agv, tasks, candidate) + 1e-9 < _sequence_distance(
-                    router, agv, tasks, best_order
-                ):
+                if _sequence_travel_seconds(
+                    router, agv, tasks, candidate
+                ) + 1e-9 < _sequence_travel_seconds(router, agv, tasks, best_order):
                     best_order = candidate
                     improved = True
     return best_order
@@ -545,7 +1082,7 @@ def optimize_single_order(
     """单台多任务顺序优化：小规模精确 DP（可选），大规模最近邻 + 2-opt。
 
     DP 只在 ``len(tasks) <= EXACT_DP_MAX_TASKS`` 时作为“精确性对照”启用，
-    超出则走启发式；主链路（多 AGV 调度）用的是最优插入 + VND，与此无关。
+    超出则走启发式；主链路（多 AGV 调度）用的是 Regret 插入 + ALNS + VND，与此无关。
     """
     if len(tasks) <= 1:
         return [task.id for task in tasks]
@@ -555,8 +1092,10 @@ def optimize_single_order(
     if len(tasks) <= EXACT_DP_MAX_TASKS:
         dp: dict[tuple[int, int], tuple[float, tuple[int, ...]]] = {}
         for index, task in enumerate(tasks):
-            distance = _first_task_distance(router, agv.current_node_id, task)
-            dp[(1 << index, index)] = (distance, (index,))
+            travel_seconds = _first_task_travel_seconds(
+                router, agv, agv.current_node_id, task
+            )
+            dp[(1 << index, index)] = (travel_seconds, (index,))
 
         for mask in range(1, 1 << len(tasks)):
             for last_index in range(len(tasks)):
@@ -568,8 +1107,8 @@ def optimize_single_order(
                     if mask & (1 << next_index):
                         continue
                     next_mask = mask | (1 << next_index)
-                    next_cost = current_cost + _transition_distance(
-                        router, tasks[last_index], next_task
+                    next_cost = current_cost + _transition_travel_seconds(
+                        router, agv, tasks[last_index], next_task
                     )
                     next_state = (next_mask, next_index)
                     existing = dp.get(next_state)
@@ -589,8 +1128,8 @@ def optimize_single_order(
     while remaining:
         selected = min(
             remaining,
-            key=lambda task_id: _first_task_distance(
-                router, current_node, task_map[task_id]
+            key=lambda task_id: _first_task_travel_seconds(
+                router, agv, current_node, task_map[task_id]
             ),
         )
         order.append(selected)
@@ -618,6 +1157,7 @@ def build_baseline_solution(
     router: GraphRouter,
     now: datetime,
     weights: dict[str, float] | None = None,
+    detail: bool = False,
 ) -> ScheduleEvaluation:
     """基准算法：按优先级顺序选择“最早完成”的 AGV 并追加任务。"""
     orders = {agv.id: [] for agv in agvs}
@@ -630,7 +1170,14 @@ def build_baseline_solution(
             candidate = {agv_id: list(order) for agv_id, order in orders.items()}
             candidate[agv.id].append(task.id)
             evaluation = evaluate_solution(
-                task_map, agvs, candidate, router, now, weights, allow_partial=True
+                task_map,
+                agvs,
+                candidate,
+                router,
+                now,
+                weights,
+                allow_partial=True,
+                detail=detail,
             )
             if not evaluation.feasible:
                 continue
@@ -641,7 +1188,7 @@ def build_baseline_solution(
         if best is None:
             return ScheduleEvaluation(False, message=f"基准算法无法分配 {task.task_no}。")
         orders = best["orders"]
-    return evaluate_solution(task_map, agvs, orders, router, now, weights)
+    return evaluate_solution(task_map, agvs, orders, router, now, weights, detail=detail)
 
 def build_insertion_solution(
     tasks: list[TransportTask],
@@ -650,6 +1197,7 @@ def build_insertion_solution(
     now: datetime,
     weights: dict[str, float] | None = None,
     task_order: list[TransportTask] | None = None,
+    detail: bool = False,
 ) -> ScheduleEvaluation:
     """最优插入初始化：对每个任务尝试所有 AGV、所有插入位置。"""
     orders = {agv.id: [] for agv in agvs}
@@ -667,8 +1215,15 @@ def build_insertion_solution(
                 candidate = {agv_id: list(order) for agv_id, order in orders.items()}
                 candidate[agv.id].insert(position, task.id)
                 evaluation = evaluate_solution(
-                task_map, agvs, candidate, router, now, weights, allow_partial=True
-            )
+                    task_map,
+                    agvs,
+                    candidate,
+                    router,
+                    now,
+                    weights,
+                    allow_partial=True,
+                    detail=detail,
+                )
                 if not evaluation.feasible:
                     continue
                 if best is None or evaluation.objective < best.objective:
@@ -680,6 +1235,467 @@ def build_insertion_solution(
         current_evaluation = best
 
     return current_evaluation or ScheduleEvaluation(False, message="没有待调度任务。")
+
+def _copy_orders(
+    orders: dict[int, list[int]], agv_ids: list[int]
+) -> dict[int, list[int]]:
+    return {agv_id: list(orders.get(agv_id, [])) for agv_id in agv_ids}
+
+
+def _insertion_options_for_task(
+    task: TransportTask,
+    orders: dict[int, list[int]],
+    tasks: dict[int, TransportTask],
+    agvs: list[AGV],
+    router: GraphRouter,
+    now: datetime,
+    weights: dict[str, float] | None = None,
+) -> tuple[list[tuple[float, int, int, dict[int, list[int]], ScheduleEvaluation]], int]:
+    """尝试所有 AGV、所有插入位置，返回按目标值升序排列的候选。"""
+    agv_ids = [agv.id for agv in agvs]
+    options = []
+    attempts = 0
+    for agv in agvs:
+        if agv.payload_capacity < task.cargo_weight:
+            continue
+        base_order = list(orders.get(agv.id, []))
+        for position in range(len(base_order) + 1):
+            candidate = _copy_orders(orders, agv_ids)
+            candidate[agv.id].insert(position, task.id)
+            evaluation = evaluate_solution(
+                tasks,
+                agvs,
+                candidate,
+                router,
+                now,
+                weights,
+                allow_partial=True,
+                detail=False,
+            )
+            attempts += 1
+            if not evaluation.feasible:
+                continue
+            options.append(
+                (
+                    evaluation.objective,
+                    agv.id,
+                    position,
+                    candidate,
+                    evaluation,
+                )
+            )
+    options.sort(key=lambda item: (item[0], item[1], item[2]))
+    return options, attempts
+
+
+def _regret_score(options: list, regret_k: int = 2) -> tuple[float, float]:
+    """返回 (regret, best_objective)。缺少足够可行位置时给予大惩罚，优先插入。"""
+    if not options:
+        return float("-inf"), float("inf")
+    best = options[0][0]
+    regret = sum(item[0] - best for item in options[1:regret_k])
+    missing = max(0, regret_k - len(options))
+    if missing:
+        regret += missing * 1e7
+    return regret, best
+
+
+def build_regret_insertion_solution(
+    tasks: list[TransportTask],
+    agvs: list[AGV],
+    router: GraphRouter,
+    now: datetime,
+    weights: dict[str, float] | None = None,
+    regret_k: int = 2,
+    time_budget: float = 1.5,
+    lookahead: int = 5,
+) -> ScheduleEvaluation:
+    """Regret-2 插入初始化：只在前 ``lookahead`` 个待排任务中选后悔值最大者。"""
+    if not tasks:
+        return ScheduleEvaluation(False, message="没有待调度任务。")
+    task_map = {task.id: task for task in tasks}
+    agv_ids = [agv.id for agv in agvs]
+    orders = _copy_orders({}, agv_ids)
+    remaining = _ordered_tasks(tasks)
+    current_evaluation = None
+    deadline = time.monotonic() + max(0.0, float(time_budget))
+
+    while remaining:
+        # 用滑动窗口控制 Regret 评估次数；超时后切换为按优先顺序贪心插入。
+        if time.monotonic() <= deadline:
+            scan_tasks = remaining[: max(1, int(lookahead))]
+        else:
+            scan_tasks = remaining[:1]
+        chosen = None
+        for task in scan_tasks:
+            if chosen is not None and time.monotonic() > deadline:
+                break
+            options, _ = _insertion_options_for_task(
+                task, orders, task_map, agvs, router, now, weights
+            )
+            if not options:
+                return ScheduleEvaluation(False, message=f"没有可行方案分配 {task.task_no}。")
+            regret, best_objective = _regret_score(options, regret_k=regret_k)
+            choice_key = (-regret, best_objective, task.id)
+            if chosen is None or choice_key < chosen[0]:
+                chosen = (choice_key, task, options[0])
+        if chosen is None:
+            return ScheduleEvaluation(False, message="没有待调度任务。")
+        _, chosen_task, best_option = chosen
+        orders = _copy_orders(best_option[3], agv_ids)
+        current_evaluation = best_option[4]
+        remaining.remove(chosen_task)
+
+    return evaluate_solution(
+        task_map, agvs, orders, router, now, weights, detail=False
+    )
+
+
+def _destroy_random(
+    orders: dict[int, list[int]],
+    agv_ids: list[int],
+    q: int,
+    rng: random.Random,
+) -> tuple[dict[int, list[int]], list[int]]:
+    all_task_ids = [task_id for agv_id in agv_ids for task_id in orders.get(agv_id, [])]
+    if not all_task_ids:
+        return _copy_orders(orders, agv_ids), []
+    removed = rng.sample(all_task_ids, min(q, len(all_task_ids)))
+    removed_set = set(removed)
+    partial = {
+        agv_id: [task_id for task_id in orders.get(agv_id, []) if task_id not in removed_set]
+        for agv_id in agv_ids
+    }
+    return partial, removed
+
+
+def _destroy_worst(
+    orders: dict[int, list[int]],
+    task_map: dict[int, TransportTask],
+    agvs: list[AGV],
+    router: GraphRouter,
+    agv_ids: list[int],
+    q: int,
+    rng: random.Random,
+) -> tuple[dict[int, list[int]], list[int]]:
+    agv_map = {agv.id: agv for agv in agvs}
+    task_list = list(task_map.values())
+    scored: list[tuple[float, int]] = []
+    for agv_id in agv_ids:
+        agv = agv_map.get(agv_id)
+        order = list(orders.get(agv_id, []))
+        if agv is None or not order:
+            continue
+        current_distance = _sequence_distance(router, agv, task_list, order)
+        for position, task_id in enumerate(order):
+            candidate_order = order[:position] + order[position + 1 :]
+            saving = current_distance - _sequence_distance(
+                router, agv, task_list, candidate_order
+            )
+            scored.append((saving * rng.uniform(0.85, 1.15), task_id))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    removed = [task_id for _, task_id in scored[:q]]
+    removed_set = set(removed)
+    partial = {
+        agv_id: [task_id for task_id in orders.get(agv_id, []) if task_id not in removed_set]
+        for agv_id in agv_ids
+    }
+    return partial, removed
+
+
+def _destroy_shaw(
+    orders: dict[int, list[int]],
+    task_map: dict[int, TransportTask],
+    router: GraphRouter,
+    agv_ids: list[int],
+    q: int,
+    rng: random.Random,
+) -> tuple[dict[int, list[int]], list[int]]:
+    all_task_ids = [task_id for agv_id in agv_ids for task_id in orders.get(agv_id, [])]
+    if not all_task_ids:
+        return _copy_orders(orders, agv_ids), []
+    seed_task = task_map[rng.choice(all_task_ids)]
+    removed = [seed_task.id]
+    remaining = [task_id for task_id in all_task_ids if task_id != seed_task.id]
+    while remaining and len(removed) < q:
+        related_scores = []
+        for task_id in remaining:
+            candidate = task_map[task_id]
+            distance = min(
+                router.path(seed_task.dropoff_node_id, candidate.pickup_node_id).distance,
+                router.path(candidate.dropoff_node_id, seed_task.pickup_node_id).distance,
+            )
+            due_delta = 0.0
+            if seed_task.due_at is not None and candidate.due_at is not None:
+                due_delta = abs((seed_task.due_at - candidate.due_at).total_seconds()) / 60.0
+            priority_delta = abs((seed_task.priority or 0) - (candidate.priority or 0)) * 2.0
+            score = (distance + due_delta * 2.0 + priority_delta) * rng.uniform(0.85, 1.15)
+            related_scores.append((score, task_id))
+        related_scores.sort(key=lambda item: (item[0], item[1]))
+        chosen = related_scores[0][1]
+        removed.append(chosen)
+        remaining.remove(chosen)
+    removed_set = set(removed)
+    partial = {
+        agv_id: [task_id for task_id in orders.get(agv_id, []) if task_id not in removed_set]
+        for agv_id in agv_ids
+    }
+    return partial, removed
+
+
+def _destroy_string(
+    orders: dict[int, list[int]],
+    agv_ids: list[int],
+    max_removed: int,
+    rng: random.Random,
+) -> tuple[dict[int, list[int]], list[int]]:
+    nonempty = [agv_id for agv_id in agv_ids if orders.get(agv_id)]
+    if not nonempty:
+        return _copy_orders(orders, agv_ids), []
+    agv_id = rng.choice(nonempty)
+    order = list(orders[agv_id])
+    length = rng.randint(1, min(max_removed, len(order)))
+    start = rng.randint(0, len(order) - length)
+    removed = order[start : start + length]
+    removed_set = set(removed)
+    partial = {
+        fleet_id: [
+            task_id for task_id in orders.get(fleet_id, []) if task_id not in removed_set
+        ]
+        for fleet_id in agv_ids
+    }
+    return partial, removed
+
+
+def _destroy_route(
+    orders: dict[int, list[int]],
+    agv_ids: list[int],
+    max_removed: int,
+    rng: random.Random,
+) -> tuple[dict[int, list[int]], list[int]]:
+    nonempty = [agv_id for agv_id in agv_ids if orders.get(agv_id)]
+    if not nonempty:
+        return _copy_orders(orders, agv_ids), []
+    agv_id = rng.choice(nonempty)
+    order = list(orders[agv_id])
+    if len(order) <= max_removed:
+        removed = order
+    else:
+        start = rng.randint(0, len(order) - max_removed)
+        removed = order[start : start + max_removed]
+    removed_set = set(removed)
+    partial = {
+        fleet_id: [
+            task_id for task_id in orders.get(fleet_id, []) if task_id not in removed_set
+        ]
+        for fleet_id in agv_ids
+    }
+    return partial, removed
+
+
+def _repair_solution(
+    partial_orders: dict[int, list[int]],
+    removed_ids: list[int],
+    task_map: dict[int, TransportTask],
+    agvs: list[AGV],
+    router: GraphRouter,
+    now: datetime,
+    weights: dict[str, float] | None,
+    mode: str,
+    rng: random.Random,
+    regret_k: int = 2,
+) -> tuple[ScheduleEvaluation, int]:
+    agv_ids = [agv.id for agv in agvs]
+    orders = _copy_orders(partial_orders, agv_ids)
+    remaining = list(removed_ids)
+    evaluations = 0
+    if mode == "greedy":
+        remaining = [task.id for task in _ordered_tasks([task_map[i] for i in remaining])]
+
+    if mode == "greedy":
+        for task_id in remaining:
+            task = task_map[task_id]
+            options, attempts = _insertion_options_for_task(
+                task, orders, task_map, agvs, router, now, weights
+            )
+            evaluations += attempts
+            if not options:
+                return ScheduleEvaluation(
+                    False, message=f"修复阶段无法插入任务 {task.task_no}。"
+                ), evaluations
+            orders = _copy_orders(options[0][3], agv_ids)
+    else:
+        while remaining:
+            chosen = None
+            for task_id in remaining:
+                task = task_map[task_id]
+                options, attempts = _insertion_options_for_task(
+                    task, orders, task_map, agvs, router, now, weights
+                )
+                evaluations += attempts
+                if not options:
+                    return ScheduleEvaluation(
+                        False, message=f"修复阶段无法插入任务 {task.task_no}。"
+                    ), evaluations
+                regret, best_objective = _regret_score(options, regret_k=regret_k)
+                key = (-regret, best_objective, task.id)
+                if chosen is None or key < chosen[0]:
+                    chosen = (key, task_id, options[0])
+            if chosen is None:
+                break
+            _, chosen_id, best_option = chosen
+            orders = _copy_orders(best_option[3], agv_ids)
+            remaining.remove(chosen_id)
+
+    return evaluate_solution(
+        task_map, agvs, orders, router, now, weights, detail=False
+    ), evaluations
+
+
+def _weighted_choice(
+    rng: random.Random,
+    choices: tuple[str, ...],
+    weights: dict[str, float],
+) -> str:
+    values = [max(0.1, float(weights.get(name, 1.0))) for name in choices]
+    threshold = rng.random() * sum(values)
+    cumulative = 0.0
+    for name, value in zip(choices, values):
+        cumulative += value
+        if threshold <= cumulative:
+            return name
+    return choices[-1]
+
+
+def improve_solution_alns(
+    initial: ScheduleEvaluation,
+    tasks: dict[int, TransportTask],
+    agvs: list[AGV],
+    router: GraphRouter,
+    now: datetime,
+    weights: dict[str, float] | None = None,
+    max_iterations: int = 100,
+    time_budget: float = 2.0,
+    max_removed: int = 5,
+    seed: int = DEFAULT_SEARCH_SEED,
+) -> tuple[ScheduleEvaluation, int]:
+    """自适应大邻域搜索（ALNS）+ 模拟退火接受准则。
+
+    破坏算子：random / worst / shaw / string / route；
+    修复算子：greedy / regret-2；每轮根据算子表现自适应更新权重。
+    最终方案还会由 ``optimize_multi_solution`` 调用 VND 做局部强化。
+    """
+    if len(tasks) <= 1 or not initial.feasible:
+        return initial, 0
+    rng = random.Random(seed)
+    agv_ids = [agv.id for agv in agvs]
+    task_map = dict(tasks)
+    task_list = list(task_map.values())
+    max_removed = max(1, min(int(max_removed), max(1, len(task_list) - 1)))
+    destroyers = ("random", "worst", "shaw", "string", "route")
+    repairs = ("greedy", "regret")
+    destroy_weights = {name: 1.0 for name in destroyers}
+    repair_weights = {name: 1.0 for name in repairs}
+    destroy_scores = {name: 0.0 for name in destroyers}
+    destroy_counts = {name: 0 for name in destroyers}
+    repair_scores = {name: 0.0 for name in repairs}
+    repair_counts = {name: 0 for name in repairs}
+
+    current = initial
+    best = initial
+    seen = {_orders_signature(initial.orders, agv_ids)}
+    temperature = max(1.0, initial.objective * 0.02)
+    deadline = time.monotonic() + max(0.0, float(time_budget))
+    evaluations = 0
+
+    for iteration in range(max(1, int(max_iterations))):
+        if time.monotonic() > deadline:
+            break
+        destroy_name = _weighted_choice(rng, destroyers, destroy_weights)
+        repair_name = _weighted_choice(rng, repairs, repair_weights)
+
+        if destroy_name == "random":
+            q = rng.randint(1, max_removed)
+            partial, removed = _destroy_random(current.orders, agv_ids, q, rng)
+        elif destroy_name == "worst":
+            q = rng.randint(1, max_removed)
+            partial, removed = _destroy_worst(
+                current.orders, task_map, agvs, router, agv_ids, q, rng
+            )
+        elif destroy_name == "shaw":
+            q = rng.randint(1, max_removed)
+            partial, removed = _destroy_shaw(
+                current.orders, task_map, router, agv_ids, q, rng
+            )
+        elif destroy_name == "string":
+            partial, removed = _destroy_string(
+                current.orders, agv_ids, max_removed, rng
+            )
+        else:
+            partial, removed = _destroy_route(
+                current.orders, agv_ids, max_removed, rng
+            )
+
+        if not removed:
+            continue
+        candidate, round_evaluations = _repair_solution(
+            partial,
+            removed,
+            task_map,
+            agvs,
+            router,
+            now,
+            weights,
+            repair_name,
+            rng,
+        )
+        evaluations += max(1, round_evaluations)
+        reward = 0.0
+        if candidate.feasible:
+            signature = _orders_signature(candidate.orders, agv_ids)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            if candidate.objective < best.objective - 1e-7:
+                best = candidate
+                current = candidate
+                reward = 8.0
+            elif candidate.objective <= current.objective + 1e-7:
+                current = candidate
+                reward = 4.0
+            else:
+                delta = candidate.objective - current.objective
+                if rng.random() < math.exp(-delta / max(temperature, 1e-9)):
+                    current = candidate
+                    reward = 2.0
+                else:
+                    reward = 0.5
+        destroy_scores[destroy_name] += reward
+        destroy_counts[destroy_name] += 1
+        repair_scores[repair_name] += reward
+        repair_counts[repair_name] += 1
+        temperature = max(0.01, temperature * 0.97)
+
+        if (iteration + 1) % 20 == 0:
+            for name in destroyers:
+                if destroy_counts[name]:
+                    average = destroy_scores[name] / destroy_counts[name]
+                    destroy_weights[name] = max(
+                        0.1, 0.7 * destroy_weights[name] + 0.3 * average
+                    )
+                destroy_scores[name] = 0.0
+                destroy_counts[name] = 0
+            for name in repairs:
+                if repair_counts[name]:
+                    average = repair_scores[name] / repair_counts[name]
+                    repair_weights[name] = max(
+                        0.1, 0.7 * repair_weights[name] + 0.3 * average
+                    )
+                repair_scores[name] = 0.0
+                repair_counts[name] = 0
+
+    return best, evaluations
+
 
 def _build_relocate_moves(
     orders: dict[int, list[int]], task_ids: list[int], agv_ids: list[int]
@@ -775,6 +1791,12 @@ def _build_two_opt_moves(
     return candidates
 
 
+def _orders_signature(
+    orders: dict[int, list[int]], agv_ids: list[int]
+) -> tuple[tuple[int, tuple[int, ...]], ...]:
+    return tuple((agv_id, tuple(orders.get(agv_id, []))) for agv_id in agv_ids)
+
+
 def improve_solution_vns(
     initial: ScheduleEvaluation,
     tasks: dict[int, TransportTask],
@@ -785,6 +1807,7 @@ def improve_solution_vns(
     max_rounds: int = 50,
     max_neighbors: int = 120,
     time_budget: float = 3.0,
+    seed: int = DEFAULT_SEARCH_SEED,
 ) -> tuple[ScheduleEvaluation, int]:
     """变邻域下降（VND）：交替使用 relocate / swap / or-opt / 2-opt 四种邻域。
 
@@ -796,9 +1819,10 @@ def improve_solution_vns(
     """
     current = initial
     iterations = 0
-    rng = random.Random(20260928)
+    rng = random.Random(seed)
     task_ids = list(tasks)
     agv_ids = [agv.id for agv in agvs]
+    seen = {_orders_signature(initial.orders, agv_ids)}
     # 大规模算例下只对采样子集生成邻域：控制单次 move 生成的耗时，
     # 否则 100 任务 × 13 车会产生上百万候选、一次构建就可能超过时间预算。
     active_tasks = task_ids if len(task_ids) <= 40 else rng.sample(task_ids, 40)
@@ -825,8 +1849,14 @@ def improve_solution_vns(
         for candidate in moves:
             if time.monotonic() > deadline:
                 break
+            signature = _orders_signature(candidate, agv_ids)
+            if signature in seen:
+                continue
+            seen.add(signature)
             iterations += 1
-            evaluation = evaluate_solution(tasks, agvs, candidate, router, now, weights)
+            evaluation = evaluate_solution(
+                tasks, agvs, candidate, router, now, weights, detail=False
+            )
             if evaluation.feasible and evaluation.objective < current.objective - 1e-7:
                 current = evaluation
                 improved = True
@@ -890,32 +1920,124 @@ def optimize_multi_solution(
     router: GraphRouter,
     now: datetime,
     weights: dict[str, float] | None = None,
+    time_budget: float = 3.0,
+    seed: int = DEFAULT_SEARCH_SEED,
 ) -> tuple[ScheduleEvaluation, ScheduleEvaluation, int]:
-    """最优插入初始化 + 变邻域下降（relocate/swap/or-opt/2-opt）的多 AGV 联合优化。"""
+    """多 AGV 联合优化：多种构造 + VND/ALNS 组合搜索。
+
+    流程：
+    1. 基准贪心与最优插入/Regret-2 插入分别构造候选解，取目标值更优者；
+    2. 先用 VND 做快速局部强化，保证搜索起点不劣于原启发式；
+    3. 再用 ALNS（destroy/repair + 模拟退火）跳出局部最优；
+    4. 如果 ALNS 有改进且还有剩余时间，再做一次 VND 精修；
+    5. 最终方案用 ``detail=True`` 重建完整路线时间轴。
+    """
     task_map = {task.id: task for task in tasks}
-    baseline = build_baseline_solution(tasks, agvs, router, now, weights)
-    initial = build_insertion_solution(tasks, agvs, router, now, weights)
-    initialization_evaluations = 0
-    if len(tasks) <= 8:
-        rng = random.Random(20260928)
-        for _ in range(60):
-            shuffled = list(tasks)
-            rng.shuffle(shuffled)
-            candidate = build_insertion_solution(
-                tasks, agvs, router, now, weights, task_order=shuffled
-            )
-            initialization_evaluations += max(1, len(tasks) * len(tasks) * 2)
-            if candidate.feasible and candidate.objective < initial.objective:
-                initial = candidate
-    if not initial.feasible:
-        return ScheduleEvaluation(False, message=initial.message), baseline, 0
-    optimized, iterations = improve_solution_vns(
-        initial, task_map, agvs, router, now, weights
+    start_time = time.monotonic()
+    deadline = start_time + max(0.1, float(time_budget))
+
+    baseline = build_baseline_solution(tasks, agvs, router, now, weights, detail=False)
+    insertion_initial = build_insertion_solution(
+        tasks, agvs, router, now, weights, detail=False
     )
-    iterations += initialization_evaluations
-    if baseline.feasible and baseline.objective < optimized.objective:
-        return baseline, baseline, iterations
-    return optimized, baseline, iterations
+    regret_initial = build_regret_insertion_solution(
+        tasks,
+        agvs,
+        router,
+        now,
+        weights,
+        time_budget=max(0.2, min(0.6, float(time_budget) * 0.2)),
+    )
+    feasible_initial = [
+        candidate
+        for candidate in (insertion_initial, regret_initial)
+        if candidate.feasible
+    ]
+    if not feasible_initial:
+        message = insertion_initial.message or "没有可行方案。"
+        if baseline.feasible:
+            baseline = evaluate_solution(
+                task_map, agvs, baseline.orders, router, now, weights, detail=True
+            )
+        return ScheduleEvaluation(False, message=message), baseline, 0
+    initial = min(feasible_initial, key=lambda item: item.objective)
+
+    remaining = max(0.1, deadline - time.monotonic())
+    vnd_share = 0.35 if len(tasks) <= 10 else 0.62
+    vnd1_budget = max(0.05, remaining * vnd_share)
+    vnd_solution, vnd_iterations = improve_solution_vns(
+        initial,
+        task_map,
+        agvs,
+        router,
+        now,
+        weights,
+        max_rounds=30,
+        max_neighbors=120,
+        time_budget=vnd1_budget,
+        seed=seed,
+    )
+    iterations = vnd_iterations
+
+    # ALNS 从构造解独立出发，避免被 VND 局部最优锁死；最后再取两条路线的更优者。
+    alns_budget = max(0.05, deadline - time.monotonic())
+    alns_solution, alns_evaluations = improve_solution_alns(
+        initial,
+        task_map,
+        agvs,
+        router,
+        now,
+        weights,
+        max_iterations=120,
+        time_budget=alns_budget,
+        max_removed=5,
+        seed=seed,
+    )
+    iterations += alns_evaluations
+    best_mid = min(
+        (candidate for candidate in (vnd_solution, alns_solution) if candidate.feasible),
+        key=lambda item: item.objective,
+        default=vnd_solution,
+    )
+
+    vnd2_budget = max(0.0, deadline - time.monotonic())
+    if vnd2_budget > 0.05 and best_mid.feasible:
+        optimized, vnd2_iterations = improve_solution_vns(
+            best_mid,
+            task_map,
+            agvs,
+            router,
+            now,
+            weights,
+            max_rounds=20,
+            max_neighbors=80,
+            time_budget=vnd2_budget,
+            seed=seed + 2,
+        )
+        iterations += vnd2_iterations
+    else:
+        optimized = best_mid
+
+    candidates = [
+        candidate
+        for candidate in (
+            optimized,
+            vnd_solution,
+            alns_solution,
+            initial,
+            insertion_initial,
+            regret_initial,
+        )
+        if candidate.feasible
+    ]
+    if baseline.feasible:
+        candidates.append(baseline)
+    best = min(candidates, key=lambda item: item.objective)
+    final = evaluate_solution(
+        task_map, agvs, best.orders, router, now, weights, detail=True
+    )
+    return final, baseline, iterations
+
 
 def _evaluation_payload(evaluation: ScheduleEvaluation) -> dict:
     if not evaluation.feasible:
@@ -1383,7 +2505,7 @@ def complete_task(task_id: int) -> TransportTask:
         task.status = TransportTask.Status.COMPLETED
         task.completed_at = timezone.now()
         task.save(update_fields=["status", "completed_at", "updated_at"])
-        _sync_order_from_task(task, description="运输任务已完成，货物已送达。")
+        _sync_order_from_task(task, description="运输任务已完成，刀具已送达。")
         if task.production_plan_id:
             has_active = TransportTask.objects.filter(
                 production_plan_id=task.production_plan_id,
@@ -1440,7 +2562,7 @@ def plan_shortest_path(
     end_node_id: int,
     agv_id: int | None = None,
 ) -> dict:
-    """根据地图障碍与道路拓扑规划一条满足约束的最短路径。"""
+    """根据地图障碍与道路拓扑规划一条满足约束的路线（按行驶时间选路）。"""
     nodes = MapNode.objects.in_bulk([start_node_id, end_node_id])
     if start_node_id not in nodes or end_node_id not in nodes:
         raise SchedulingError("起点或终点节点不存在。")
@@ -1452,7 +2574,7 @@ def plan_shortest_path(
         raise SchedulingError("指定 AGV 不存在。")
     speed = agv.speed if agv else 1.2
     router = GraphRouter(build_graph())
-    path = router.path(start_node_id, end_node_id)
+    path = router.path(start_node_id, end_node_id, speed=speed)
     legs = []
     timeline = []
     cursor = 0.0
@@ -1463,14 +2585,20 @@ def plan_shortest_path(
         "wait_seconds": 0.0,
     })
     for current_node, next_node in zip(path.nodes, path.nodes[1:]):
-        distance = _segment_distance(router.graph, current_node, next_node)
-        seconds = distance / max(speed, 0.1)
+        distance, speed_limit = _edge_attributes(
+            router.graph, current_node, next_node, speed
+        )
+        seconds = distance / _effective_speed(speed, speed_limit)
         cursor += seconds
         legs.append({
             "from_node": current_node,
             "to_node": next_node,
             "distance": round(distance, 3),
             "seconds": round(seconds, 2),
+            "travel_seconds": round(seconds, 2),
+            "wait_seconds": 0.0,
+            "edge_wait_seconds": 0.0,
+            "node_wait_seconds": 0.0,
         })
         timeline.append({
             "node_id": next_node,

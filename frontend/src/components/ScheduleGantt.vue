@@ -44,10 +44,13 @@ const timeRange = computed(() => {
     duration,
     startLabel: formatDateTime(min),
     endLabel: formatDateTime(max),
-    ticks: [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-      left: ratio * 100,
-      label: formatDateTime(min + duration * ratio),
-    })),
+    ticks: Array.from({ length: 9 }, (_, index) => {
+      const ratio = index / 8
+      return {
+        left: ratio * 100,
+        label: formatDateTime(min + duration * ratio),
+      }
+    }),
   }
 })
 

@@ -1,11 +1,12 @@
 <script setup>
 import InkEmptyState from '../components/InkEmptyState.vue'
 import InkMark from '../components/InkMark.vue'
-import { computed, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
 import ActionMenu from '../components/ActionMenu.vue'
+import WorkOrderGantt from '../components/WorkOrderGantt.vue'
 import { useLinkedTask } from '../useLinkedTask'
 
 const props = defineProps({
@@ -13,14 +14,18 @@ const props = defineProps({
   nodes: { type: Array, default: () => [] },
 })
 const route = useRoute()
+const router = useRouter()
 const { linkedTaskId, linkedTask, taskLoading, taskError, reloadLinkedTask } = useLinkedTask(() => props.tasks)
 const emit = defineEmits(['refresh', 'notify'])
-const query = ref('')
+const query = ref(String(route.query.search || ''))
+watch(() => route.query.search, (value) => { query.value = String(value || '') })
 const statusFilter = ref('')
 const expanded = ref(null)
 const busyId = ref(null)
 const planFilter = computed(() => String(route.query.plan || ''))
 const workOrderFilter = computed(() => String(route.query.work_order || ''))
+const bizScope = computed(() => (String(route.query.scope || '') === 'tool' || /^(TC-|RT-)/i.test(String(route.query.search || ''))) ? 'tool' : 'all')
+const isToolTask = (task) => ['tool_change', 'tool_return'].includes(task.biz_type)
 const isGroupView = computed(() => !linkedTaskId.value && !planFilter.value && !workOrderFilter.value)
 const nodeMap = computed(() => Object.fromEntries(props.nodes.map((node) => [node.id, node])))
 
@@ -40,7 +45,7 @@ function groupKey(task) {
 
 const workOrderGroups = computed(() => {
   const grouped = new Map()
-  for (const task of props.tasks) {
+  for (const task of props.tasks.filter((item) => bizScope.value !== 'tool' || isToolTask(item))) {
     const key = groupKey(task)
     if (!grouped.has(key)) {
       grouped.set(key, {
@@ -82,7 +87,8 @@ const filtered = computed(() => {
       const matchesStatus = !statusFilter.value || task.status === statusFilter.value
       const matchesPlan = !planFilter.value || String(task.production_plan || '') === planFilter.value
       const matchesWorkOrder = !workOrderFilter.value || groupKey(task) === workOrderFilter.value
-      return matchesText && matchesStatus && matchesPlan && matchesWorkOrder
+      const matchesScope = bizScope.value !== 'tool' || isToolTask(task)
+      return matchesText && matchesStatus && matchesPlan && matchesWorkOrder && matchesScope
     })
     .sort(compareTasks)
 })
@@ -94,6 +100,64 @@ const selectedPlanIds = computed(() => {
   if (!planFilter.value) return []
   return [...new Set(filtered.value.map((task) => task.production_plan).filter(Boolean))]
 })
+
+const scopedTasks = computed(() => props.tasks.filter((task) => bizScope.value !== 'tool' || isToolTask(task)))
+const scopedPendingCount = computed(() => scopedTasks.value.filter((task) => task.status === 'pending').length)
+const scopedAssignedCount = computed(() => scopedTasks.value.filter((task) => task.status === 'assigned').length)
+const scopedInProgressCount = computed(() => scopedTasks.value.filter((task) => task.status === 'in_progress').length)
+const scopedCompletedCount = computed(() => scopedTasks.value.filter((task) => task.status === 'completed').length)
+const workflowNext = computed(() => {
+  if (scopedPendingCount.value) {
+    return {
+      to: { path: '/dispatch', query: bizScope.value === 'tool' ? { scope: 'tool' } : {} },
+      label: '去 AGV 调度',
+      hint: `${scopedPendingCount.value} 个任务等待分配车辆与路线。`,
+    }
+  }
+  if (scopedAssignedCount.value) {
+    return {
+      to: null,
+      label: '',
+      hint: `${scopedAssignedCount.value} 个任务已分配车辆，请在下方点击“开始”执行。`,
+    }
+  }
+  if (scopedInProgressCount.value) {
+    return {
+      to: null,
+      label: '',
+      hint: `${scopedInProgressCount.value} 个任务正在执行，完成后点击“完成”并同步 AGV 状态。`,
+    }
+  }
+  if (scopedCompletedCount.value) {
+    return {
+      to: '/twin',
+      label: '打开三维地图',
+      hint: `${scopedCompletedCount.value} 个任务已完成，可进入三维地图回放规划路线。`,
+    }
+  }
+  if (bizScope.value === 'tool') {
+    return {
+      to: '/tool-change',
+      label: '去换刀建议',
+      hint: '当前没有刀具运输任务；先在换刀执行中生成新刀配送或旧刀回收任务。',
+    }
+  }
+  return {
+    to: { path: '/dispatch', query: { scope: 'tool' } },
+    label: '去 AGV 调度',
+    hint: '当前没有待执行任务，可进入调度中心发起任务调度。',
+  }
+})
+
+function setBizScope(next) {
+  router.replace({
+    path: '/tasks',
+    query: {
+      ...route.query,
+      scope: next === 'tool' ? 'tool' : undefined,
+    },
+  })
+}
 
 const scheduleRunGroups = computed(() => {
   const grouped = new Map()
@@ -136,6 +200,13 @@ function routeText(task) {
   return (task.route?.nodes || []).map((id) => nodeMap.value[id]?.code || id).join(' → ')
 }
 
+function routeSummary(task) {
+  const pickup = task.pickup_node_detail?.code || '--'
+  const dropoff = task.dropoff_node_detail?.code || '--'
+  const processing = task.route?.processing_node_code
+  return processing ? `${pickup} → ${processing}（加工） → ${dropoff}` : `${pickup} → ${dropoff}`
+}
+
 function formatDateTime(value) {
   if (!value) return '--'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
@@ -150,7 +221,9 @@ function deadlineState(task) {
 }
 
 function taskEntryLink(group) {
-  return { path: '/tasks', query: { work_order: group.id } }
+  const query = { work_order: group.id }
+  if (bizScope.value === 'tool') query.scope = 'tool'
+  return { path: '/tasks', query }
 }
 
 function orderRangeLabel(run) {
@@ -217,10 +290,17 @@ async function runAction(task, action) {
 </script>
 
 <template>
-  <section v-if="isGroupView" class="panel">
+  <div class="workflow-page">
+<section v-if="isGroupView" class="panel">
     <div class="panel-head">
       <div><div class="panel-title">按工单进入运输任务</div></div>
-      <span class="tag">{{ workOrderGroups.length }} 个工单分组</span>
+      <div class="toolbar-right">
+        <div class="segmented task-scope-switch">
+          <button type="button" :class="{ active: bizScope === 'all' }" @click="setBizScope('all')">全部任务</button>
+          <button type="button" :class="{ active: bizScope === 'tool' }" @click="setBizScope('tool')">刀具物流</button>
+        </div>
+        <span class="tag">{{ workOrderGroups.length }} 个工单分组</span>
+      </div>
     </div>
     <div class="panel-body">
       <div v-if="workOrderGroups.length" class="workorder-entry-grid">
@@ -248,7 +328,7 @@ async function runAction(task, action) {
           </div>
         </RouterLink>
       </div>
-      <InkEmptyState v-else image="dispatch" title="暂无运输任务" />
+      <InkEmptyState v-else image="dispatch" :title="bizScope === 'tool' ? '暂无刀具运输任务，请先在换刀执行中生成配送或回收任务' : '暂无运输任务'" />
     </div>
   </section>
 
@@ -259,10 +339,15 @@ async function runAction(task, action) {
       </div>
       <div class="toolbar-right">
         <RouterLink class="btn btn-sm" to="/tasks">← 返回运输任务总览</RouterLink>
-        <RouterLink v-if="linkedTask?.route?.nodes?.length" class="btn btn-sm" :to="{ path: '/map', query: { task: linkedTask.id } }">看路线</RouterLink>
+        <RouterLink v-if="linkedTask && ['tool_change', 'tool_return'].includes(linkedTask.biz_type)" class="btn btn-sm" :to="{ path: '/tool-archive', query: { task: linkedTask.task_no } }">换刀档案</RouterLink>
+        <RouterLink v-if="linkedTask?.route?.nodes?.length" class="btn btn-sm" :to="{ path: '/twin', query: { task: linkedTask.id } }">看路线</RouterLink>
         <span v-if="planFilter" class="tag">计划 ID {{ planFilter }}</span>
         <span v-if="workOrderFilter" class="tag">工单 {{ currentTaskGroup?.work_order_no || workOrderFilter }}</span>
-        <input v-if="!linkedTaskId" v-model="query" class="input filter-input" placeholder="搜索任务、货物或 AGV..." />
+        <div v-if="!linkedTaskId && !planFilter" class="segmented task-scope-switch">
+          <button type="button" :class="{ active: bizScope === 'all' }" @click="setBizScope('all')">全部任务</button>
+          <button type="button" :class="{ active: bizScope === 'tool' }" @click="setBizScope('tool')">刀具物流</button>
+        </div>
+        <input v-if="!linkedTaskId" v-model="query" class="input filter-input" placeholder="搜索任务、刀具或 AGV..." />
         <select v-if="!linkedTaskId" v-model="statusFilter" class="select" style="width: 130px">
           <option value="">全部状态</option><option value="pending">待调度</option><option value="assigned">已分配</option><option value="in_progress">执行中</option><option value="completed">已完成</option><option value="cancelled">已取消</option>
         </select>
@@ -277,7 +362,11 @@ async function runAction(task, action) {
         <div class="status-tile badge-in_progress"><span class="ink-model-name"><InkMark icon="cart" tone="indigo" />已分配/执行中</span><strong>{{ currentTaskGroup.assignedCount + currentTaskGroup.inProgressCount }}</strong></div>
         <div class="status-tile badge-completed"><span class="ink-model-name"><InkMark icon="blade" tone="green" />已完成</span><strong>{{ currentTaskGroup.completedCount }}</strong></div>
       </div>
-      <div v-if="selectedPlanIds.length" class="section-toolbar mt-12">
+      <WorkOrderGantt
+        v-if="currentTaskGroup"
+        :tasks="currentTaskGroup.tasks"
+        :work-order-no="currentTaskGroup.work_order_no"
+      />      <div v-if="selectedPlanIds.length" class="section-toolbar mt-12">
         <span class="muted small">当前计划：{{ selectedPlanIds.join(' / ') }}</span>
         <RouterLink class="link-btn" :to="{ path: '/tasks', query: workOrderFilter ? { work_order: workOrderFilter } : {} }">清除计划筛选</RouterLink>
       </div>
@@ -298,13 +387,13 @@ async function runAction(task, action) {
           </div>
           <div class="table-wrap schedule-run-table">
             <table>
-              <thead><tr><th>调度顺序</th><th>任务</th><th>路线</th><th>时间约束</th><th>货物</th><th>AGV / 车内顺序</th><th>里程/耗时</th><th>状态</th><th>操作</th></tr></thead>
+              <thead><tr><th>调度顺序</th><th>任务</th><th>路线</th><th>时间约束</th><th>刀具</th><th>AGV / 车内顺序</th><th>里程/耗时</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>
                 <template v-for="task in run.tasks" :key="task.id">
                   <tr class="status-row" :class="`badge-${task.status}`">
                     <td><span v-if="task.dispatch_order" class="dispatch-order-badge">#{{ task.dispatch_order }}</span><span v-else class="tag">待排程</span></td>
                     <td><div class="cell-main mono">{{ task.task_no }}<span v-if="task.biz_type && task.biz_type !== 'transport'" class="tag biz-tag" :class="task.biz_type">{{ task.biz_type_display }}</span></div><div class="cell-sub">{{ task.operation_step_name ? `工序 ${task.operation_step_name} · ` : '' }}<RouterLink v-if="task.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: task.work_order } }">工单 {{ task.work_order_no }}</RouterLink><span v-else>{{ task.production_plan_no ? `计划 ${task.production_plan_no}` : formatDateTime(task.created_at) }}</span></div></td>
-                    <td><span class="strong">{{ task.pickup_node_detail?.code }}</span> → <span class="strong">{{ task.dropoff_node_detail?.code }}</span></td>
+                    <td><span class="strong">{{ routeSummary(task) }}</span></td>
                     <td><div class="cell-sub">释放 {{ formatDateTime(task.release_at) }}</div><div class="cell-sub">交期 {{ formatDateTime(task.due_at) }}</div><span v-if="deadlineState(task)" class="badge" :class="deadlineState(task) === '逾期' ? 'badge-failed' : 'badge-completed'">{{ deadlineState(task) }}</span></td>
                     <td>{{ task.cargo_name }}<div class="cell-sub">{{ task.cargo_weight }} kg · P{{ task.priority }}</div></td>
                     <td>{{ task.assigned_agv_detail?.code || '--' }}<div class="cell-sub">{{ task.sequence_number ? `车内第 ${task.sequence_number} 项` : '未分配' }}</div></td>
@@ -332,9 +421,18 @@ async function runAction(task, action) {
                     <td colspan="9">
                       <div class="route-detail">
                         <div><span class="muted">规划路线：</span><span class="mono">{{ routeText(task) || '暂无路线' }}</span></div>
-                        <div class="mt-12"><span class="muted">约束窗口：</span>释放 {{ formatDateTime(task.release_at) }} · 交期 {{ formatDateTime(task.due_at) }} · 预测订单 {{ task.forecast_order_count ?? '--' }}</div>
+                        <div v-if="task.route?.processing_node_code" class="notice success mt-12">
+                          <strong>中间加工站点：</strong><span class="mono">{{ task.route.processing_node_code }}</span>
+                          ，取货后已按最优路线经过该机床站点。
+                        </div>
+                        <div class="mt-12"><span class="muted">约束窗口：</span>释放 {{ formatDateTime(task.release_at) }} · 交期 {{ formatDateTime(task.due_at) }} · 预测刀具订单 {{ task.forecast_order_count ?? '--' }}</div>
                         <div class="mt-12"><span class="muted">预计时间：</span>{{ task.scheduled_start ? new Date(task.scheduled_start).toLocaleString('zh-CN', { hour12: false }) : '--' }} - {{ task.scheduled_end ? new Date(task.scheduled_end).toLocaleString('zh-CN', { hour12: false }) : '--' }}</div>
                         <div v-if="task.route?.waits?.length" class="notice warning mt-12"><span>!</span><div>检测到 {{ task.route.waits.length }} 次节点避碰等待，已自动加入时间窗约束。</div></div>
+                        <div v-if="['tool_change', 'tool_return'].includes(task.biz_type)" class="action-bar mt-12">
+                          <RouterLink class="link-btn" :to="{ path: '/tool-archive', query: { task: task.task_no } }">返回换刀档案 ↗</RouterLink>
+                          <RouterLink class="link-btn" :to="{ path: '/dispatch', query: { scope: 'tool' } }">调度中心 ↗</RouterLink>
+                          <RouterLink class="link-btn" to="/twin">三维地图 ↗</RouterLink>
+                        </div>
                       </div>
                     </td>
                   </tr>
@@ -344,13 +442,17 @@ async function runAction(task, action) {
           </div>
         </section>
       </div>
-      <InkEmptyState v-else class="mt-16" image="dispatch" :title="linkedTaskId ? taskLoading ? '正在读取任务…' : taskError || '未找到运输任务' : '该筛选条件下没有运输任务'" />
+      <InkEmptyState v-else class="mt-16" image="dispatch" :title="linkedTaskId ? taskLoading ? '正在读取任务…' : taskError || '未找到运输任务' : bizScope === 'tool' ? '当前没有刀具运输任务，请先在换刀执行中生成配送或回收任务' : '该筛选条件下没有运输任务'" />
     </div>
   </section>
+  </div>
 </template>
 
 <style scoped>
+.workflow-page { display: grid; gap: 14px; }
+.workflow-page > .tool-flow { margin-bottom: 0; }
 .workorder-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.task-scope-switch { flex: 0 0 auto; }
 .workorder-entry { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--fill-1); color: inherit; text-decoration: none; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .workorder-entry:hover { border-color: var(--accent-line); background: var(--fill-2); transform: translateY(-1px); }
 .workorder-entry-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }

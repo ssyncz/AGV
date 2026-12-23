@@ -6,6 +6,7 @@ import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { nodeLabel } from '../nodeLabels'
 import ScheduleGantt from '../components/ScheduleGantt.vue'
 
 const emit = defineEmits(['notify', 'refresh'])
@@ -53,18 +54,43 @@ const pageStep = computed(() => {
 })
 const routeConfigOpen = computed(() => pageStep.value === 'routes')
 const stepTitle = computed(() => ({
-  forecast: '订单需求预测',
-  result: '预测结果',
-  plan: '生产计划配置',
+  forecast: '刀具订单需求预测',
+  result: '刀具订单预测结果',
+  plan: '刀具生产计划配置',
   routes: '路线配置',
-  schedule: '生产排程',
+  schedule: '刀具生产计划排程',
 })[pageStep.value])
 const backStep = computed(() => pageStep.value === 'schedule' ? 'plan' : pageStep.value === 'plan' ? 'result' : 'forecast')
 const backLabel = computed(() => ({
   result: '← 返回预测配置',
   plan: '← 返回预测结果',
   schedule: '← 返回生产计划',
-})[pageStep.value] || '← 返回订单预测')
+})[pageStep.value] || '← 返回刀具订单预测')
+
+const workflowNext = computed(() => {
+  if (pageStep.value === 'forecast') {
+    return {
+      to: { path: '/forecast', query: { step: 'plan' } },
+      label: '生产计划',
+      hint: result.value ? '预测已完成，下一步把需求转换为生产计划与运输任务。' : '完成预测后，流程会进入生产计划。',
+    }
+  }
+  if (pageStep.value === 'result') {
+    return {
+      to: { path: '/forecast', query: { step: 'plan' } },
+      label: '配置生产计划',
+      hint: '下一步配置计划期、需求缓冲、取放货路线并生成运输任务。',
+    }
+  }
+  if (pageStep.value === 'schedule' && planResult.value?.work_order) {
+    return {
+      to: { path: '/work-orders', query: { work_order: planResult.value.work_order } },
+      label: '查看加工工单',
+      hint: '排程完成后进入加工工单，继续设备加工监测与换刀闭环。',
+    }
+  }
+  return { to: null, label: '', hint: '' }
+})
 
 function isoLocalDate(offsetDays = 0) {
   const value = new Date()
@@ -85,7 +111,7 @@ const planConfig = reactive({
   max_tasks: 500,
   pickup_node_id: '',
   dropoff_node_id: '',
-  cargo_name: '预测订单货物',
+  cargo_name: '刀具',
   cargo_weight: 30,
   priority: 2,
   strict_deadlines: false,
@@ -96,28 +122,10 @@ const dropoffNodes = computed(() => nodes.value.filter((item) => item.node_type 
 const routeShareTotal = computed(
   () => planRoutes.reduce((total, route) => total + (Number(route.share) || 0), 0),
 )
-const scheduleRun = computed(() => scheduleResult.value?.run || {})
-const scheduleEvaluation = computed(() => scheduleResult.value?.evaluation || {})
 
 const selectedMetrics = computed(() => result.value?.metrics || {})
-const arimaCandidate = computed(() => result.value?.candidate_metrics?.arima)
-const arimaDiagnostics = computed(() => arimaCandidate.value?.diagnostics)
-const testLabels = {
-  stationary: '通过平稳性检验',
-  nonstationary: '未通过平稳性检验',
-  constant: '常数序列',
-  not_rejected: '未检出显著自相关',
-  correlated: '检出显著自相关',
-  unavailable: '无法检验',
-}
-
-function pValue(value) {
-  if (value == null) return '—'
-  return value < 0.001 ? 'p < 0.001' : `p = ${value.toFixed(4)}`
-}
-
 const availableSeries = computed(() => overview.value.available_series || [
-  { name: 'synthetic', label: '内置合成订单' },
+  { name: 'synthetic', label: '内置合成刀具订单' },
 ])
 const selectedSeries = computed(() => availableSeries.value.find((item) => item.name === seriesName.value))
 const resultUnit = computed(() =>
@@ -130,26 +138,19 @@ watch([sourceKind, seriesName], () => {
   error.value = ''
 })
 
-const candidates = computed(() => {
-  const metrics = result.value?.candidate_metrics || {}
-  return Object.entries(metrics).map(([key, value]) => ({
-    key,
-    label: MODEL_LABELS[key] || key,
-    ...value,
-  }))
-})
-
 const chart = computed(() => {
   const history = (result.value?.history || []).slice(-120)
   const forecast = result.value?.forecast || []
   const width = 900
-  const height = 340
-  const padding = { top: 34, right: 24, bottom: 58, left: 76 }
+  const height = 380
+  const padding = { top: 34, right: 24, bottom: 92, left: 76 }
   const empty = {
     historyPoints: '', forecastPoints: '', width, height, padding,
     plotLeft: padding.left, plotRight: width - padding.right,
     plotTop: padding.top, plotBottom: height - padding.bottom,
     ticks: [], xTicks: [], historyEndX: 0,
+    forecastBand: null, forecastStartPoint: null, forecastEndPoint: null,
+    forecastRange: null, forecastStartDate: '', forecastEndDate: '',
   }
   if (!history.length || !forecast.length) return empty
 
@@ -176,31 +177,67 @@ const chart = computed(() => {
       `${xAt(history.length + index).toFixed(2)},${yAt(Number(item.order_count)).toFixed(2)}`,
     ),
   ].join(' ')
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-    y: plotTop + ratio * (plotBottom - plotTop),
-    value: chartMax - ratio * (chartMax - chartMin),
-  }))
-  const dates = [...history, ...forecast].map((item) => item.date)
-  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-    const index = Math.round(ratio * (total - 1))
+  const yTickCount = 7
+  const ticks = Array.from({ length: yTickCount }, (_, index) => {
+    const ratio = index / (yTickCount - 1)
     return {
-      x: xAt(index),
-      label: dates[index] ? String(dates[index]).slice(5) : '',
-      title: dates[index] || '',
+      y: plotTop + ratio * (plotBottom - plotTop),
+      value: chartMax - ratio * (chartMax - chartMin),
     }
   })
+  const dates = [...history, ...forecast].map((item) => item.date)
+  const xTickCount = Math.min(11, total)
+  const xTickIndexes = Array.from({ length: xTickCount }, (_, index) =>
+    Math.round((index / (xTickCount - 1)) * (total - 1)),
+  )
+  const xTicks = [...new Set(xTickIndexes)].map((index) => ({
+    x: xAt(index),
+    index,
+    label: dates[index] ? String(dates[index]).slice(5) : '',
+    title: dates[index] || '',
+  }))
+  const historyEndX = xAt(history.length - 1)
+  const forecastStartIndex = history.length
+  const forecastEndIndex = total - 1
+  const forecastStartItem = forecast[0]
+  const forecastEndItem = forecast.at(-1)
+  const forecastStartPoint = {
+    x: xAt(forecastStartIndex),
+    y: yAt(Number(forecastStartItem.order_count)),
+    date: forecastStartItem.date,
+    value: Number(forecastStartItem.order_count),
+  }
+  const forecastEndPoint = {
+    x: xAt(forecastEndIndex),
+    y: yAt(Number(forecastEndItem.order_count)),
+    date: forecastEndItem.date,
+    value: Number(forecastEndItem.order_count),
+  }
+  const forecastRange = {
+    x1: historyEndX,
+    x2: plotRight,
+    y: plotBottom + 34,
+    labelX: (plotLeft + plotRight) / 2,
+    labelY: plotBottom + 52,
+  }
 
   return {
     historyPoints, forecastPoints, width, height, padding,
     plotLeft, plotRight, plotTop, plotBottom, ticks, xTicks,
-    historyEndX: xAt(history.length - 1),
+    historyEndX, forecastStartPoint, forecastEndPoint, forecastRange,
+    forecastBand: { x: historyEndX, y: plotTop, width: plotRight - historyEndX, height: plotBottom - plotTop },
+    forecastStartDate: String(forecastStartItem.date || '').slice(5),
+    forecastEndDate: String(forecastEndItem.date || '').slice(5),
+    forecastStartValue: forecastStartPoint.value,
+    forecastEndValue: forecastEndPoint.value,
     startLabel: history[0]?.date,
-    endLabel: forecast.at(-1)?.date,
+    endLabel: forecastEndItem.date,
   }
 })
 
 const historyLine = ref(null)
 const forecastLine = ref(null)
+const forecastVisible = ref(false)
 
 async function playChartDraw() {
   await nextTick()
@@ -218,7 +255,7 @@ async function playChartDraw() {
   }
   draw(historyLine.value, 0)
   draw(forecastLine.value, 620)
-  if (forecastLine.value) forecastLine.value.classList.add('is-visible')
+  forecastVisible.value = true
 }
 
 const chartKey = computed(() => {
@@ -227,7 +264,10 @@ const chartKey = computed(() => {
   return `${h.length}-${f.length}-${h[0]?.date || ''}-${f.at(-1)?.date || ''}`
 })
 
-watch(chartKey, () => { playChartDraw() }, { immediate: true, flush: 'post' })
+watch([chartKey, pageStep], ([, step]) => {
+  forecastVisible.value = false
+  if (step === 'result') playChartDraw()
+}, { immediate: true, flush: 'post' })
 
 function formatChartValue(value) {
   const number = Number(value)
@@ -295,7 +335,7 @@ function newRoute(pair) {
     pickup_node_id: pair?.pickup?.id || '',
     dropoff_node_id: pair?.dropoff?.id || '',
     share: 0,
-    cargo_name: planConfig.cargo_name || '预测订单货物',
+    cargo_name: planConfig.cargo_name || '刀具',
     cargo_weight: Number(planConfig.cargo_weight || 30),
     priority: Number(planConfig.priority || 2),
   }
@@ -350,8 +390,8 @@ function validateMultiRoutes() {
   for (const [index, route] of planRoutes.entries()) {
     if (!route.pickup_node_id || !route.dropoff_node_id) return `路线 ${index + 1} 尚未选择取货点或放货点`
     if (String(route.pickup_node_id) === String(route.dropoff_node_id)) return `路线 ${index + 1} 的取货点和放货点不能相同`
-    if (!route.cargo_name?.trim()) return `路线 ${index + 1} 缺少货物名称`
-    if (Number(route.cargo_weight) <= 0) return `路线 ${index + 1} 的货物重量必须大于 0`
+    if (!route.cargo_name?.trim()) return `路线 ${index + 1} 缺少刀具名称`
+    if (Number(route.cargo_weight) <= 0) return `路线 ${index + 1} 的刀具重量必须大于 0`
     if (Number(route.share) <= 0) return `路线 ${index + 1} 的任务份额必须大于 0`
     const key = `${route.pickup_node_id}|${route.dropoff_node_id}`
     if (usedPairs.has(key)) return `路线 ${index + 1} 与其他路线重复`
@@ -381,7 +421,7 @@ async function runForecast() {
   try {
     let payload
     if (sourceKind.value === 'upload') {
-      if (!file.value) throw new Error('请先选择订单 CSV 文件')
+      if (!file.value) throw new Error('请先选择刀具订单 CSV 文件')
       payload = new FormData()
       payload.append('file', file.value)
       payload.append('horizon', String(horizon.value))
@@ -392,7 +432,7 @@ async function runForecast() {
     result.value = await api.forecastPredict(payload)
     planResult.value = null
     scheduleResult.value = null
-    planConfig.name = `预测生产计划 #${result.value.record_id}`
+    planConfig.name = `刀具生产计划 #${result.value.record_id}`
     notify(`预测完成，采用 ${result.value.selected_model_label}`)
     await loadOverview()
     if (subTab.value === 'records') await loadRuns()
@@ -440,7 +480,7 @@ async function generatePlan() {
   try {
     const response = await api.generateProductionPlan({
       forecast_run_id: result.value.record_id,
-      name: planConfig.name || `预测生产计划 #${result.value.record_id}`,
+      name: planConfig.name || `刀具生产计划 #${result.value.record_id}`,
       planning_start_date: planConfig.planning_start_date,
       tasks_per_order: Number(planConfig.tasks_per_order),
       demand_buffer_percent: Number(planConfig.demand_buffer_percent),
@@ -453,7 +493,7 @@ async function generatePlan() {
     scheduleResult.value = null
     notify(response.message)
     emit('refresh')
-    await router.replace({ path: '/forecast', query: { step: 'schedule' } })
+    await router.replace({ path: '/forecast', query: { step: 'schedule', plan: response.plan.id } })
   } catch (err) {
     notify(err.message, 'error')
   } finally {
@@ -485,22 +525,47 @@ function openRuns() {
   loadRuns()
 }
 
+function applyForecastRecord(record) {
+  result.value = {
+    ...record,
+    record_id: record.id,
+    selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
+    model_requested: record.model_name,
+    metrics: {
+      ...record.metrics?.[record.selected_model],
+      mae: record.mae,
+      rmse: record.rmse,
+      mape: record.mape,
+    },
+    candidate_metrics: record.metrics || {},
+  }
+  planConfig.name = planConfig.name || `刀具生产计划 #${record.id}`
+}
+
+async function restoreWorkflowContext() {
+  if (result.value || planResult.value) return
+  if (!['plan', 'routes', 'schedule'].includes(pageStep.value)) return
+  try {
+    const list = runs.value.length ? runs.value : await api.forecastRuns()
+    runs.value = list
+    if (list.length) {
+      const record = await api.forecastRun(list[0].id)
+      applyForecastRecord(record)
+    }
+    const planId = String(pageRoute.query.plan || '')
+    if (pageStep.value === 'schedule' && planId) {
+      const plans = await api.productionPlans()
+      planResult.value = plans.find((plan) => String(plan.id) === planId) || null
+    }
+  } catch (err) {
+    notify(`预测上下文恢复失败：${err.message}`, 'error')
+  }
+}
+
 async function viewRun(run) {
   try {
     const record = await api.forecastRun(run.id)
-    result.value = {
-      ...record,
-      record_id: record.id,
-      selected_model_label: MODEL_LABELS[record.selected_model] || record.selected_model,
-      model_requested: record.model_name,
-      metrics: {
-        ...record.metrics?.[record.selected_model],
-        mae: record.mae,
-        rmse: record.rmse,
-        mape: record.mape,
-      },
-      candidate_metrics: record.metrics || {},
-    }
+    applyForecastRecord(record)
     planResult.value = null
     scheduleResult.value = null
     subTab.value = 'predict'
@@ -510,9 +575,14 @@ async function viewRun(run) {
   }
 }
 
+watch(() => [pageRoute.query.step, pageRoute.query.plan], () => {
+  restoreWorkflowContext()
+})
+
 onMounted(() => {
   loadOverview()
   loadNodes()
+  restoreWorkflowContext()
 })
 
 onUnmounted(() => {
@@ -521,7 +591,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section v-if="routeConfigOpen" class="panel route-config-page">
+  <div class="workflow-page">
+<section v-if="routeConfigOpen" class="panel route-config-page">
     <div class="panel-head">
       <div>
         <div class="panel-title">多路线任务分配</div>
@@ -533,7 +604,7 @@ onUnmounted(() => {
       <div class="route-page-summary">
         <span>路线数量 <strong>{{ planRoutes.length }}</strong></span>
         <span>任务份额 <strong>{{ routeShareTotal.toFixed(2) }}</strong></span>
-        <span>每条路线需设置起终点、货物、重量、优先级和份额</span>
+        <span>每条路线需设置起终点、刀具、重量、优先级和份额</span>
       </div>
       <div class="route-edit-list route-config-page-list">
         <article v-for="(route, index) in planRoutes" :key="index" class="route-edit-card">
@@ -545,13 +616,13 @@ onUnmounted(() => {
             <div class="field">
               <label>取货点</label>
               <select v-model="route.pickup_node_id" class="select">
-                <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+                <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option>
               </select>
             </div>
             <div class="field">
               <label>放货点</label>
               <select v-model="route.dropoff_node_id" class="select">
-                <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+                <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option>
               </select>
             </div>
             <div class="field">
@@ -559,11 +630,11 @@ onUnmounted(() => {
               <input v-model.number="route.share" type="number" min="0.01" step="1" class="input" />
             </div>
             <div class="field">
-              <label>货物名称</label>
+              <label>刀具名称</label>
               <input v-model="route.cargo_name" class="input" />
             </div>
             <div class="field">
-              <label>单任务重量 (kg)</label>
+              <label>单把刀具重量 (kg)</label>
               <input v-model.number="route.cargo_weight" type="number" min="0.1" step="0.1" class="input" />
             </div>
             <div class="field">
@@ -610,9 +681,9 @@ onUnmounted(() => {
 
     <div class="panel-body">
       <div v-if="pageStep === 'forecast'" class="grid stats-grid">
-        <InkMetric class="mini-stat panel" label="累计预测" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="累计预测批次" icon="book" tone="indigo"><strong>{{ overview.total || 0 }}</strong></InkMetric>
         <InkMetric class="mini-stat panel" label="平均 MAPE" icon="lens" tone="violet"><strong>{{ overview.average_mape || 0 }}%</strong></InkMetric>
-        <InkMetric class="mini-stat panel" label="历史预测总量" icon="cart" tone="jade"><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></InkMetric>
+        <InkMetric class="mini-stat panel" label="历史预测刀具订单量" icon="cart" tone="jade"><strong>{{ Math.round(overview.predicted_total || 0) }}</strong></InkMetric>
         <InkMetric class="mini-stat panel" label="候选模型" icon="abacus" tone="gold"><strong>{{ Object.keys(MODEL_LABELS).length - 1 }}</strong></InkMetric>
       </div>
 
@@ -633,7 +704,7 @@ onUnmounted(() => {
                 </select>
               </div>
               <div v-if="sourceKind === 'dataset'" class="field">
-                <label>订单数据集</label>
+                <label>刀具订单数据集</label>
                 <select v-model="seriesName" class="select" :disabled="running">
                   <option v-for="item in availableSeries" :key="item.name" :value="item.name">
                     {{ item.label || item.name }}{{ item.points ? `（${item.points} 期）` : '' }}
@@ -651,7 +722,7 @@ onUnmounted(() => {
                 <input v-model.number="horizon" class="input" type="number" min="1" max="120" :disabled="running" />
               </div>
               <div v-if="sourceKind === 'upload'" class="field full">
-                <label>订单 CSV</label>
+                <label>刀具订单 CSV</label>
                 <input class="input" type="file" accept=".csv,text/csv" :disabled="running" @change="onFileChange" />
               </div>
             </div>
@@ -659,7 +730,6 @@ onUnmounted(() => {
             <div v-if="sourceKind === 'upload'" class="notice mt-12">
               必需列：<span class="mono">date + order_count</span>（或 date + sales，多序列自动汇总）
             </div>
-            <div v-else-if="selectedSeries?.source" class="notice mt-12">{{ selectedSeries.source }}</div>
             <div class="toolbar-row mt-16">
               <button class="btn btn-primary" :disabled="running" @click="runForecast">
                 {{ running ? '正在预测...' : '开始预测' }}
@@ -683,11 +753,11 @@ onUnmounted(() => {
             </div>
             <div v-if="result" class="grid metric-grid">
               <InkMetric class="optimization-metric" label="预测模型" v-bind="modelMark(result.selected_model)"><strong>{{ result.selected_model_label }}</strong></InkMetric>
-              <InkMetric class="optimization-metric" :label="`预测总量${resultUnit ? `（${resultUnit}）` : ''}`" icon="cart" tone="jade"><strong>{{ Math.round(result.predicted_total) }}</strong></InkMetric>
+              <InkMetric class="optimization-metric" :label="`预测刀具订单量${resultUnit ? `（${resultUnit}）` : ''}`" icon="cart" tone="jade"><strong>{{ Math.round(result.predicted_total) }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="MAE" icon="abacus" tone="indigo"><strong>{{ selectedMetrics.mae }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="RMSE" icon="compass" tone="violet"><strong>{{ selectedMetrics.rmse }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="MAPE" icon="lens" tone="gold"><strong>{{ selectedMetrics.mape }}%</strong></InkMetric>
-              <InkMetric v-if="selectedMetrics.wape != null" class="optimization-metric" label="WAPE（含零订单期）" icon="compass" tone="indigo"><strong>{{ selectedMetrics.wape }}%</strong></InkMetric>
+              <InkMetric v-if="selectedMetrics.wape != null" class="optimization-metric" label="WAPE（含零刀具订单期）" icon="compass" tone="indigo"><strong>{{ selectedMetrics.wape }}%</strong></InkMetric>
               <InkMetric v-if="selectedMetrics.mean_bias != null" class="optimization-metric" label="平均偏差（预测−实际）" icon="abacus" tone="jade"><strong>{{ selectedMetrics.mean_bias > 0 ? '+' : '' }}{{ selectedMetrics.mean_bias }}</strong></InkMetric>
               <InkMetric class="optimization-metric" label="预测期数" icon="calendar" tone="green"><strong>{{ result.horizon }}</strong></InkMetric>
             </div>
@@ -695,10 +765,10 @@ onUnmounted(() => {
 
             <template v-if="result">
               <div class="forecast-legend" aria-label="曲线图例与坐标轴说明">
-                <span><i class="legend-line history"></i>历史实际订单量</span>
-                <span><i class="legend-line forecast"></i>未来预测订单量</span>
+                <span><i class="legend-line history"></i>历史实际刀具订单量</span>
+                <span><i class="legend-line forecast"></i>未来预测刀具订单量</span>
                 <span class="forecast-axis-note">横轴：日期</span>
-                <span class="forecast-axis-note">纵轴：订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</span>
+                <span class="forecast-axis-note">纵轴：刀具订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</span>
                 <span class="forecast-legend-note">竖虚线右侧为预测区间</span>
               </div>
               <div class="forecast-chart-scroll">
@@ -706,10 +776,11 @@ onUnmounted(() => {
                   class="forecast-chart"
                   :viewBox="`0 0 ${chart.width} ${chart.height}`"
                   role="img"
-                  :aria-label="`订单预测曲线，横轴为日期，纵轴为订单量${resultUnit ? `，单位${resultUnit}` : ''}`"
+                  :aria-label="`刀具订单预测曲线，横轴为日期，纵轴为刀具订单量${resultUnit ? `，单位${resultUnit}` : ''}`"
                 >
                   <line :x1="chart.plotLeft" :x2="chart.plotLeft" :y1="chart.plotTop" :y2="chart.plotBottom" class="chart-axis-line" />
                   <line :x1="chart.plotLeft" :x2="chart.plotRight" :y1="chart.plotBottom" :y2="chart.plotBottom" class="chart-axis-line" />
+                  <rect v-if="chart.forecastBand" :x="chart.forecastBand.x" :y="chart.forecastBand.y" :width="chart.forecastBand.width" :height="chart.forecastBand.height" class="forecast-band" />
                   <g v-for="tick in chart.ticks" :key="tick.y">
                     <line :x1="chart.plotLeft" :x2="chart.plotRight" :y1="tick.y" :y2="tick.y" class="chart-grid" />
                     <text :x="chart.plotLeft - 10" :y="tick.y + 4" text-anchor="end" class="chart-tick-label">{{ formatChartValue(tick.value) }}</text>
@@ -720,86 +791,33 @@ onUnmounted(() => {
                     :y="(chart.plotTop + chart.plotBottom) / 2"
                     text-anchor="middle"
                     :transform="`rotate(-90 20 ${(chart.plotTop + chart.plotBottom) / 2})`"
-                  >订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</text>
-                  <g v-for="tick in chart.xTicks" :key="tick.x">
+                  >刀具订单量{{ resultUnit ? `（${resultUnit}）` : '' }}</text>
+                  <g v-for="tick in chart.xTicks" :key="tick.index">
                     <line :x1="tick.x" :x2="tick.x" :y1="chart.plotBottom" :y2="chart.plotBottom + 5" class="chart-axis-line" />
                     <text :x="tick.x" :y="chart.plotBottom + 20" text-anchor="middle" class="chart-tick-label">
                       <title>{{ tick.title }}</title>{{ tick.label }}
                     </text>
                   </g>
                   <text :x="(chart.plotLeft + chart.plotRight) / 2" :y="chart.height - 8" text-anchor="middle" class="chart-axis-title">日期</text>
+                  <g v-if="chart.forecastRange" class="forecast-range-guide" aria-hidden="true">
+                    <line :x1="chart.forecastRange.x1" :x2="chart.forecastRange.x2" :y1="chart.forecastRange.y" :y2="chart.forecastRange.y" />
+                    <line :x1="chart.forecastRange.x1" :x2="chart.forecastRange.x1" :y1="chart.forecastRange.y - 5" :y2="chart.forecastRange.y + 5" />
+                    <line :x1="chart.forecastRange.x2" :x2="chart.forecastRange.x2" :y1="chart.forecastRange.y - 5" :y2="chart.forecastRange.y + 5" />
+                    <text :x="chart.forecastRange.labelX" :y="chart.forecastRange.labelY" text-anchor="middle" class="forecast-range-label">
+                      预测区间：{{ chart.forecastStartDate }}（{{ formatChartValue(chart.forecastStartValue) }}） → {{ chart.forecastEndDate }}（{{ formatChartValue(chart.forecastEndValue) }}）
+                    </text>
+                  </g>
                   <polyline ref="historyLine" :key="`h-${chartKey}`" class="trend-line" :points="chart.historyPoints" fill="none" stroke="var(--cyan)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-                  <polyline ref="forecastLine" :key="`f-${chartKey}`" class="trend-forecast" :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
+                  <polyline ref="forecastLine" :key="`f-${chartKey}`" :class="['trend-forecast', { 'is-visible': forecastVisible }]" :points="chart.forecastPoints" fill="none" stroke="var(--red)" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" stroke-linejoin="round" />
+                  <template v-if="chart.forecastStartPoint && chart.forecastEndPoint">
+                    <circle :cx="chart.forecastStartPoint.x" :cy="chart.forecastStartPoint.y" r="4.2" class="forecast-point"><title>预测起点 {{ chart.forecastStartPoint.date }}：{{ formatChartValue(chart.forecastStartPoint.value) }}</title></circle>
+                    <circle :cx="chart.forecastEndPoint.x" :cy="chart.forecastEndPoint.y" r="4.2" class="forecast-point"><title>预测终点 {{ chart.forecastEndPoint.date }}：{{ formatChartValue(chart.forecastEndPoint.value) }}</title></circle>
+                  </template>
                   <line :x1="chart.historyEndX" :x2="chart.historyEndX" :y1="chart.plotTop" :y2="chart.plotBottom" class="forecast-divider" />
-                  <text :x="chart.historyEndX + 9" :y="chart.plotTop + 13" class="forecast-divider-label">预测起点</text>
+                  <text :x="chart.historyEndX + 9" :y="chart.plotTop + 13" class="forecast-divider-label">预测区间</text>
                 </svg>
               </div>
 
-              <section v-if="arimaDiagnostics" class="disclosure mt-16" aria-labelledby="arima-diagnostics-title">
-                <div class="panel-head">
-                  <h3 id="arima-diagnostics-title" class="panel-title">ARIMA 建模诊断</h3>
-                  <span class="tag">{{ arimaCandidate.param_label }}</span>
-                </div>
-                <div class="panel-body">
-                  <div class="grid arima-diagnostic-grid">
-                    <InkMetric class="optimization-metric" label="ADF 平稳性检验" icon="blade" tone="jade">
-                      <div v-for="attempt in arimaDiagnostics.stationarity" :key="attempt.d">
-                        差分 {{ attempt.d }} 次 · {{ testLabels[attempt.status] }}<span v-if="attempt.p_value != null"> · {{ pValue(attempt.p_value) }}</span>
-                      </div>
-                    </InkMetric>
-                    <InkMetric class="optimization-metric" label="平稳序列 · Ljung–Box" icon="scroll" tone="indigo">
-                      <div>{{ testLabels[arimaDiagnostics.series_test.status] }}</div>
-                      <small v-if="arimaDiagnostics.series_test.lag != null">
-                        滞后 {{ arimaDiagnostics.series_test.lag }} 期 · {{ pValue(arimaDiagnostics.series_test.p_value) }}
-                      </small>
-                    </InkMetric>
-                    <InkMetric class="optimization-metric" label="拟合残差 · Ljung–Box" icon="lens" tone="violet">
-                      <template v-if="arimaDiagnostics.residual_test">
-                        <div>{{ testLabels[arimaDiagnostics.residual_test.status] }}</div>
-                        <small v-if="arimaDiagnostics.residual_test.lag != null">
-                          滞后 {{ arimaDiagnostics.residual_test.lag }} 期 · {{ pValue(arimaDiagnostics.residual_test.p_value) }}
-                        </small>
-                      </template>
-                      <div v-else>采用均值或差分漂移预测</div>
-                    </InkMetric>
-                  </div>
-                  <p v-if="arimaDiagnostics.candidates_tried" class="small muted">
-                    共尝试 {{ arimaDiagnostics.candidates_tried }} 个阶数组合，
-                    {{ arimaDiagnostics.candidates_passed }} 个通过残差检验，显著性水平 {{ arimaDiagnostics.alpha * 100 }}%。
-                  </p>
-                  <p v-if="arimaCandidate.selection_warning" class="notice warning">{{ arimaCandidate.selection_warning }}</p>
-                  <p v-else-if="arimaDiagnostics.status.startsWith('residuals_')" class="notice warning">
-                    本次 ARIMA 残差检验未通过或无法确认，预测结果仅供参考。
-                  </p>
-                </div>
-              </section>
-              <p v-else-if="arimaCandidate?.error" class="notice warning mt-16">ARIMA：{{ arimaCandidate.error }}</p>
-
-              <div class="table-wrap mt-16">
-                <p v-if="result.tuning" class="muted small">
-                  {{ result.tuning.folds }} 个评分窗口，每窗 {{ result.tuning.validation_horizon }} 期。
-                  各折只用评分窗口之前的数据建模。表中参数用于预测未来。
-                </p>
-                <table>
-                  <thead><tr><th>模型</th><th>评分 MAE</th><th>评分 RMSE</th><th>评分 MAPE</th><th>预测参数</th><th>状态</th></tr></thead>
-                  <tbody>
-                    <tr v-for="item in candidates" :key="item.key">
-                      <td class="cell-main"><span class="ink-model-name"><InkMark v-bind="modelMark(item.key)" />{{ item.label }}</span></td>
-                      <td>{{ item.mae ?? '--' }}</td>
-                      <td>{{ item.rmse ?? '--' }}</td>
-                      <td>{{ item.mape != null ? `${item.mape}%` : '--' }}</td>
-                      <td>{{ item.param_label || '—' }}</td>
-                      <td>
-                        <span v-if="item.selection_warning" class="badge badge-warning" :title="item.selection_warning">未通过检验</span>
-                        <span v-else-if="item.diagnostics?.status.startsWith('residuals_')" class="badge badge-warning">参考预测</span>
-                        <span v-else-if="item.key === result.selected_model" class="badge badge-completed">已采用</span>
-                        <span v-else-if="item.error" class="badge badge-failed" :title="item.error">不可用</span>
-                        <span v-else class="tag">对比模型</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
               <div class="forecast-next-row mt-16">
                 <span>预测已完成，下一步配置生产计划和运输路线。</span>
                 <button class="btn btn-primary" @click="goStep('plan')">配置生产计划 →</button>
@@ -818,22 +836,22 @@ onUnmounted(() => {
         <section class="panel">
           <div class="panel-head">
             <div>
-              <div class="panel-title">预测转生产计划</div>
+              <div class="panel-title">刀具订单转生产计划</div>
             </div>
-            <span class="tag">需求 → 任务</span>
+            <span class="tag">刀具订单 → 运输任务</span>
           </div>
           <div class="panel-body">
             <div class="form-grid plan-config-grid">
               <div class="field full">
                 <label>计划名称</label>
-                <input v-model="planConfig.name" class="input" placeholder="例如：11 月第 1 周生产补货计划" />
+                <input v-model="planConfig.name" class="input" placeholder="例如：11 月第 1 周刀具生产计划" />
               </div>
               <div class="field">
                 <label>计划开始日期</label>
                 <input v-model="planConfig.planning_start_date" type="date" class="input" />
               </div>
               <div class="field">
-                <label>任务/订单换算比例</label>
+                <label>任务/刀具订单换算比例</label>
                 <input v-model.number="planConfig.tasks_per_order" type="number" min="0.001" max="100" step="0.001" class="input" />
               </div>
               <div class="field">
@@ -866,22 +884,22 @@ onUnmounted(() => {
                   <label>取货点</label>
                   <select v-model="planConfig.pickup_node_id" class="select">
                     <option value="">请选择</option>
-                    <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+                    <option v-for="node in pickupNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option>
                   </select>
                 </div>
                 <div class="field">
                   <label>放货点</label>
                   <select v-model="planConfig.dropoff_node_id" class="select">
                     <option value="">请选择</option>
-                    <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.name }}</option>
+                    <option v-for="node in dropoffNodes" :key="node.id" :value="node.id">{{ nodeLabel(node) }}</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label>货物名称</label>
+                  <label>刀具名称</label>
                   <input v-model="planConfig.cargo_name" class="input" />
                 </div>
                 <div class="field">
-                  <label>单任务重量 (kg)</label>
+                  <label>单把刀具重量 (kg)</label>
                   <input v-model.number="planConfig.cargo_weight" type="number" min="0.1" step="0.1" class="input" />
                 </div>
                 <div class="field">
@@ -912,9 +930,9 @@ onUnmounted(() => {
 
       </div>
 
-      <InkEmptyState v-if="pageStep === 'plan' && !result" class="mt-16" image="forecast" title="请先完成订单预测，再配置生产计划"><button class="btn btn-sm" type="button" @click="goStep('forecast')">前往订单预测</button></InkEmptyState>
+      <InkEmptyState v-if="pageStep === 'plan' && !result" class="mt-16" image="forecast" title="请先完成刀具订单预测，再配置生产计划"><button class="btn btn-sm" type="button" @click="goStep('forecast')">前往刀具订单预测</button></InkEmptyState>
 
-      <div v-if="pageStep === 'schedule' && planResult" class="schedule-step-page mt-16">
+      <div v-if="pageStep === 'schedule' && planResult && !scheduleResult" class="schedule-step-page mt-16">
         <section class="panel">
           <div class="panel-head">
             <div>
@@ -929,7 +947,7 @@ onUnmounted(() => {
                 <InkMetric label="计划期" icon="calendar" tone="green"><strong>{{ planResult.planning_start }} → {{ planResult.planning_end }}</strong></InkMetric>
                 <InkMetric label="生成任务" icon="cart" tone="jade"><strong>{{ planResult.task_count }}</strong></InkMetric>
                 <InkMetric label="路线数量" icon="compass" tone="indigo"><strong>{{ planResult.route_count || 0 }} 条</strong></InkMetric>
-                <InkMetric label="预测订单" icon="book" tone="violet"><strong>{{ Math.round(planResult.forecast_order_total) }}</strong></InkMetric>
+                <InkMetric label="预测刀具订单" icon="book" tone="violet"><strong>{{ Math.round(planResult.forecast_order_total) }}</strong></InkMetric>
                 <InkMetric label="需求缓冲" icon="insert" tone="gold"><strong>{{ planResult.demand_buffer_percent }}%</strong></InkMetric>
                 <InkMetric label="换算比例" icon="abacus" tone="violet"><strong>{{ planResult.tasks_per_order }} 任务/单</strong></InkMetric>
               </div>
@@ -944,26 +962,10 @@ onUnmounted(() => {
                 {{ scheduling ? '正在联合排程...' : planResult.status === 'planned' ? '执行生产排程' : '该计划已完成排程' }}
               </button>
             </template>
-            <template v-if="scheduleResult">
-              <div class="notice success mt-16">
-                已完成排程：{{ scheduleRun.agv_count }} 台 AGV、{{ scheduleRun.task_count }} 个任务；准点率 {{ scheduleRun.on_time_rate }}%。
-              </div>
-              <div v-if="scheduleRun.late_task_count" class="notice warning mt-12">
-                {{ scheduleRun.late_task_count }} 个任务拖期，总拖期 {{ Number(scheduleRun.total_tardiness_seconds || 0).toFixed(1) }} 秒。请增加车辆、放宽交期或降低需求缓冲。
-              </div>
-              <div class="grid planner-metrics mt-16">
-                <InkMetric label="使用 AGV" icon="cart" tone="jade"><strong>{{ scheduleRun.agv_count }} 台</strong></InkMetric>
-                <InkMetric label="计划跨度" icon="calendar" tone="indigo"><strong>{{ Number(scheduleRun.makespan_seconds || 0).toFixed(1) }} s</strong></InkMetric>
-                <InkMetric label="准点率" icon="fan" tone="green"><strong>{{ scheduleRun.on_time_rate }}%</strong></InkMetric>
-                <InkMetric label="拖期任务" icon="bell" tone="gold"><strong>{{ scheduleRun.late_task_count }}</strong></InkMetric>
-                <InkMetric label="总拖期" icon="dart" tone="gold"><strong>{{ Number(scheduleRun.total_tardiness_seconds || 0).toFixed(1) }} s</strong></InkMetric>
-                <InkMetric label="总里程" icon="compass" tone="violet"><strong>{{ Number(scheduleRun.total_distance || 0).toFixed(1) }} m</strong></InkMetric>
-              </div>
-            </template>
           </div>
         </section>
       </div>
-      <InkEmptyState v-else-if="pageStep === 'schedule'" class="mt-16" image="dispatch" title="请先生成生产计划，再执行生产排程" />
+      <InkEmptyState v-else-if="pageStep === 'schedule' && !planResult" class="mt-16" image="dispatch" title="请先生成生产计划，再执行生产排程" />
 
       <ScheduleGantt v-if="pageStep === 'schedule' && scheduleResult" :result="scheduleResult" />
 
@@ -974,7 +976,7 @@ onUnmounted(() => {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测总量</th><th>MAPE</th><th>时间</th><th>操作</th></tr></thead>
+            <thead><tr><th>ID</th><th>请求模型</th><th>采用模型</th><th>来源</th><th>历史量</th><th>预测期数</th><th>预测刀具订单量</th><th>MAPE</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="run in runs" :key="run.id">
                 <td class="mono">{{ run.id }}</td>
@@ -995,11 +997,12 @@ onUnmounted(() => {
       </div>
     </div>
   </section>
+  </div>
 </template>
 
 <style scoped>
-.arima-diagnostic-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
-.arima-diagnostic-grid .optimization-metric > div { font-size: 13px; }
+.workflow-page { display: grid; gap: 14px; }
+.workflow-page > .tool-flow { margin-bottom: 0; }
 .forecast-grid {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto;
@@ -1023,7 +1026,11 @@ onUnmounted(() => {
 .legend-line { display: inline-block; width: 22px; height: 3px; border-radius: 999px; background: var(--cyan); }
 .legend-line.forecast { background: repeating-linear-gradient(90deg, var(--red) 0 7px, transparent 7px 11px); }
 .forecast-chart-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 4px; border-radius: 10px; }
-.forecast-chart { width: 100%; min-width: 760px; min-height: 340px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.forecast-chart { width: 100%; min-width: 760px; min-height: 380px; border-radius: 10px; background: var(--chart-bg); border: 1px solid var(--line); }
+.forecast-band { fill: color-mix(in srgb, var(--red) 8%, transparent); }
+.forecast-point { fill: var(--red); stroke: var(--chart-bg); stroke-width: 2; }
+.forecast-range-guide line { stroke: var(--red); stroke-width: 1.2; opacity: .78; }
+.forecast-range-label { fill: var(--red); font-family: var(--font-mono); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .forecast-next-row {
   display: flex;
   align-items: center;

@@ -3,6 +3,7 @@ import InkMetric from '../components/InkMetric.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { computed, ref } from 'vue'
 import { api } from '../api'
+import { nodeLabel } from '../nodeLabels'
 import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps({ agvs: { type: Array, default: () => [] } })
@@ -47,7 +48,7 @@ async function changeStatus(agv, event) {
             <tr v-for="agv in filtered" :key="agv.id" class="status-row" :class="`badge-${agv.status}`">
               <td><div class="cell-main mono">{{ agv.code }}</div><div class="cell-sub">{{ agv.name }}</div></td>
               <td>{{ agv.model_name || '--' }}</td>
-              <td>{{ agv.current_node_detail?.code }} · {{ agv.current_node_detail?.name }}</td>
+              <td>{{ nodeLabel(agv.current_node_detail) }}</td>
               <td><StatusBadge :status="agv.status" /></td>
               <td>
                 <div class="battery">{{ agv.battery_percent }}%<div class="progress-track"><div class="progress-bar" :class="{ warn: agv.battery_percent < 30 }" :style="{ width: `${agv.battery_percent}%` }"></div></div></div>

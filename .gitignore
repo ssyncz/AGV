@@ -64,5 +64,14 @@ datasets/forecast/olist_orders_daily.csv
 !frontend/public/unity-twin/Build/
 !frontend/public/unity-twin/Build/**
 
+# --- 本地演示运行产物与临时截图（不入库，远程已跟踪的交付文件不受影响） ---
+output/*.log
+output/*.json
+output/*.py
+output/layout-rotate-*.jpg
+output/logic_tree_*.jpg
+output/workflow-nav-*.jpg
+output/第九组中期答辩_优化版.pptx
+
 # --- Unity Windows 独立构建产物（体积较大，可由 unity_twin 工程重新生成） ---
 unity_twin_build/

@@ -89,7 +89,7 @@ class ForecastOverviewView(APIView):
 
 
 class ForecastSeriesView(APIView):
-    """列出内置合成序列和可用的订单 CSV。"""
+    """列出内置合成序列和可用的刀具订单 CSV。"""
 
     def get(self, request):
         return Response(
@@ -129,7 +129,7 @@ class ForecastSampleView(APIView):
                 "series_name": SYNTHETIC_SERIES,
                 "days": len(series),
                 "series": series,
-                "hint": "内置合成演示序列；可将该序列作为 history 字段提交到 /api/forecast/predict/。",
+                "hint": "内置合成刀具订单演示序列；可将该序列作为 history 字段提交到 /api/forecast/predict/。",
             }
         )
 

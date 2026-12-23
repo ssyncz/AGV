@@ -60,12 +60,45 @@ namespace AgvTwin
     }
 
     [Serializable]
+    public class RouteLegDto
+    {
+        public int from_node;
+        public int to_node;
+        public float distance;
+        public float seconds;
+        public float travel_seconds;
+        public float wait_seconds;
+        public float edge_wait_seconds;
+        public float node_wait_seconds;
+    }
+
+    [Serializable]
+    public class RouteTimelineDto
+    {
+        public int node_id;
+        public float arrival_seconds;
+        public float departure_seconds;
+        public float wait_seconds;
+    }
+
+    [Serializable]
+    public class RouteWaitDto
+    {
+        public int node_id;
+        public float seconds;
+        public string reason;
+    }
+
+    [Serializable]
     public class RouteDataDto
     {
         public int[] nodes;
         public int? start_node;
         public int? pickup_node;
         public int? dropoff_node;
+        public RouteLegDto[] legs;
+        public RouteTimelineDto[] timeline;
+        public RouteWaitDto[] waits;
     }
 
     [Serializable]

@@ -116,8 +116,9 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: var(--type-caption);
+  font-weight: 650;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -125,7 +126,7 @@
 .segmented button.active {
   color: var(--ink-on-primary);
   background: var(--ink-primary);
-  font-weight: 650;
+  font-weight: 750;
 }
 
 /* 业务类型徽标：换刀配送 / 旧刀回收 */

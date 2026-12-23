@@ -54,6 +54,27 @@ class SchedulingFlowTests(TestCase):
         self.assertEqual(agv.battery_percent, 42)
         self.assertEqual(agv.status, AGV.Status.IDLE)
 
+    def test_seed_demo_uses_functional_station_names(self):
+        names = dict(
+            MapNode.objects.filter(code__startswith="S").values_list("code", "name")
+        )
+        self.assertEqual(
+            names,
+            {
+                "S1": "S1放货点",
+                "S2": "S2机床",
+                "S3": "S3取货点",
+                "S4": "S4机床",
+                "S5": "S5取货点",
+                "S6": "S6机床",
+                "S7": "S7机床",
+                "S8": "S8放货点",
+                "S9": "S9放货点",
+                "S10": "S10刀具库",
+            },
+        )
+        self.assertFalse(names["S1"].endswith("工作站"))
+
     def test_single_dispatch_builds_route_and_updates_status(self):
         task = TransportTask.objects.filter(status=TransportTask.Status.PENDING).first()
         result = dispatch_single(task.id)

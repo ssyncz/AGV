@@ -563,7 +563,7 @@ def benchmark_multi_agv_current(graph, code_to_id):
         row_from_evaluation("baseline_priority_earliest", baseline, baseline_s),
         row_from_evaluation("best_insertion", insertion, insertion_s, baseline=baseline),
         row_from_evaluation(
-            "insertion_plus_vnd", optimized, optimized_s, baseline=baseline, iterations=iterations
+            "regret_alns_vnd", optimized, optimized_s, baseline=baseline, iterations=iterations
         ),
     ], {
         "task_count": len(tasks),
@@ -600,14 +600,14 @@ def benchmark_multi_agv_synthetic(configs, seeds):
             for algorithm, evaluation, elapsed in (
                 ("baseline_priority_earliest", baseline, baseline_s),
                 ("best_insertion", insertion, insertion_s),
-                ("insertion_plus_vnd", optimized, optimized_s),
+                ("regret_alns_vnd", optimized, optimized_s),
             ):
                 row = row_from_evaluation(
                     algorithm,
                     evaluation,
                     elapsed,
                     baseline=baseline if algorithm != "baseline_priority_earliest" else None,
-                    iterations=iterations if algorithm == "insertion_plus_vnd" else None,
+                    iterations=iterations if algorithm == "regret_alns_vnd" else None,
                 )
                 row.update({"customers": n_customers, "agvs": n_agvs, "seed": seed})
                 rows.append(row)

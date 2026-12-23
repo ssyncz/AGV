@@ -81,13 +81,13 @@
   --tint-grey-line: var(--line);
 
   /* 统一字号层级：页面、控件、说明文字共用同一套语义令牌。 */
-  --type-body: 14px;
-  --type-body-line: 1.55;
-  --type-label: 13.5px;
-  --type-control: 15px;
-  --type-caption: 12.5px;
-  --type-meta: 12px;
-  --type-panel-title: 16px;
+  --type-body: 16px;
+  --type-body-line: 1.58;
+  --type-label: 15.5px;
+  --type-control: 17px;
+  --type-caption: 14px;
+  --type-meta: 13.5px;
+  --type-panel-title: 19px;
   --text-on-dark: var(--ink-on-primary);
   --text-on-dark-soft: color-mix(in srgb, var(--ink-on-primary) 76%, transparent);
   --text-on-light: var(--on-accent);
@@ -584,7 +584,7 @@ html[data-theme="dark"] .sidebar::before {
   border-bottom: 1px solid var(--line);
   background: var(--panel-head-bg);
 }
-.panel-title { color: var(--text); font-size: var(--type-panel-title); font-weight: 700; letter-spacing: -0.005em; }
+.panel-title { color: var(--text); font-size: var(--type-panel-title); font-weight: 800; letter-spacing: -0.005em; }
 .panel-body { padding: 14px 16px 16px; }
 .grid { display: grid; gap: 14px; }
 .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -643,7 +643,7 @@ html[data-theme="dark"] .sidebar::before {
 .stat-card::after {
   display: none;
 }
-.stat-label { display: flex; align-items: center; gap: 9px; color: var(--text-soft); font-size: var(--type-label); font-weight: 600; }
+.stat-label { display: flex; align-items: center; gap: 9px; color: var(--text-soft); font-size: var(--type-label); font-weight: 700; }
 .stat-value {
   color: var(--text);
   font-size: 36px;
@@ -704,8 +704,8 @@ html[data-theme="dark"] .sidebar::before {
   background: linear-gradient(110deg, color-mix(in srgb, var(--ink-accent) 12%, var(--panel)), var(--panel));
 }
 .ink-metric-title, .ink-model-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ink-metric-title { color: var(--text-soft); font-size: var(--type-caption); }
-.ink-metric > strong { color: var(--text); overflow-wrap: anywhere; }
+.ink-metric-title { color: var(--text-soft); font-size: var(--type-caption); font-weight: 700; }
+.ink-metric > strong { color: var(--text); font-size: 22px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
 .ink-metric.status-tile { color: var(--state-fg); border-color: var(--state-line); border-inline-start-color: var(--state-fg); background: var(--state-bg); }
 .ink-metric.status-tile > strong { color: inherit; }
 
@@ -722,8 +722,8 @@ html[data-theme="dark"] .sidebar::before {
 }
 .mini-stat.panel { padding: 14px 15px; border-radius: 13px; box-shadow: var(--shadow); }
 .mini-stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-soft); border-color: var(--line-strong); }
-.mini-stat > span { color: var(--muted); font-size: var(--type-caption); line-height: 1.35; }
-.mini-stat strong { color: var(--text); font-size: 21px; line-height: 1.15; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.mini-stat > span { color: var(--text-soft); font-size: var(--type-caption); font-weight: 650; line-height: 1.35; }
+.mini-stat strong { color: var(--text); font-size: 26px; font-weight: 850; line-height: 1.15; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 
 .optimization-metric {
   display: flex;
@@ -734,8 +734,8 @@ html[data-theme="dark"] .sidebar::before {
   border-radius: 10px;
   background: var(--fill-1);
 }
-.optimization-metric > span { color: var(--muted); font-size: var(--type-caption); }
-.optimization-metric strong { color: var(--text); font-size: 17px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.optimization-metric > span { color: var(--text-soft); font-size: var(--type-caption); font-weight: 650; }
+.optimization-metric strong { color: var(--text); font-size: 20px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .optimization-metric.highlight { border-color: var(--tint-green-line); background: var(--tint-green); }
 .optimization-metric.highlight strong { color: var(--ok-fg); }
 
@@ -764,7 +764,7 @@ html[data-theme="dark"] .sidebar::before {
   background: var(--btn-bg);
   box-shadow: var(--btn-shadow);
   font-size: var(--type-body);
-  font-weight: 600;
+  font-weight: 700;
   transition: color 150ms ease, border-color 150ms ease, background 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 .btn:hover:not(:disabled) {
@@ -790,9 +790,9 @@ html[data-theme="dark"] .sidebar::before {
 .btn-danger:hover:not(:disabled) { color: var(--danger-fg); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 22%, transparent); }
 .btn-success { color: var(--ok-fg); border-color: var(--tint-green-line); background: var(--tint-green); }
 .btn-success:hover:not(:disabled) { color: var(--ok-fg); border-color: color-mix(in srgb, var(--green) 55%, transparent); background: color-mix(in srgb, var(--green) 22%, transparent); }
-.btn-sm { min-height: 34px; padding: 6px 12px; border-radius: 8px; font-size: var(--type-caption); }
+.btn-sm { min-height: 36px; padding: 6px 12px; border-radius: 8px; font-size: var(--type-caption); font-weight: 700; }
 .btn-block { width: 100%; }
-.link-btn { padding: 0 0 0 9px; border: 0; background: transparent; color: var(--cyan); font-size: var(--type-caption); box-shadow: none; }
+.link-btn { padding: 0 0 0 9px; border: 0; background: transparent; color: var(--cyan); font-size: var(--type-caption); font-weight: 700; box-shadow: none; }
 .link-btn:hover { color: var(--lime); }
 
 /* =========================================================================
@@ -801,7 +801,7 @@ html[data-theme="dark"] .sidebar::before {
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field { display: grid; gap: 6px; }
 .field.full { grid-column: 1 / -1; }
-.field label { color: var(--text-soft); font-size: var(--type-label); font-weight: 600; line-height: 1.35; }
+.field label { color: var(--text-soft); font-size: var(--type-label); font-weight: 700; line-height: 1.35; }
 
 .input, .select, .textarea,
 select,
@@ -822,6 +822,7 @@ textarea {
   background: var(--field-bg);
   box-shadow: var(--field-shadow);
   font-size: var(--type-control);
+  font-weight: 600;
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
   appearance: none;
 }
@@ -911,7 +912,7 @@ input[type="file"]::file-selector-button {
   background: var(--btn-bg);
   cursor: pointer;
 }
-.check-inline { display: flex; align-items: center; gap: 8px; min-height: 38px; color: var(--text-soft); font-size: var(--type-caption); }
+.check-inline { display: flex; align-items: center; gap: 8px; min-height: 38px; color: var(--text-soft); font-size: var(--type-caption); font-weight: 650; }
 .check-inline input { accent-color: var(--cyan); }
 
 /* =========================================================================
@@ -933,8 +934,8 @@ th {
   padding: 10px 12px;
   color: var(--muted);
   font-size: var(--type-caption);
-  font-weight: 650;
-  letter-spacing: 0.04em;
+  font-weight: 750;
+  letter-spacing: 0.03em;
   text-align: left;
   white-space: nowrap;
   background: var(--th-bg);
@@ -952,8 +953,8 @@ td {
 }
 tbody tr:first-child td { border-top: 0; }
 tr:hover td, tbody tr:hover { background: var(--row-hover); }
-.cell-main { color: var(--text); font-weight: 650; }
-.cell-sub { color: var(--muted); font-size: var(--type-caption); line-height: 1.5; margin-top: 3px; }
+.cell-main { color: var(--text); font-weight: 750; }
+.cell-sub { color: var(--text-soft); font-size: var(--type-caption); font-weight: 550; line-height: 1.5; margin-top: 3px; }
 .table-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .empty { padding: 44px 15px; text-align: center; color: var(--faint); font-size: var(--type-caption); }
 
@@ -969,8 +970,8 @@ tr:hover td, tbody tr:hover { background: var(--row-hover); }
   background: color-mix(in srgb, var(--state-fg, var(--neutral-fg)) 15%, var(--glass));
   border: 1px solid var(--state-line, var(--tint-grey-line));
   border-radius: 7px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 750;
   white-space: nowrap;
 }
 .badge::before {

@@ -346,12 +346,19 @@ class DashboardOverviewView(APIView):
 
 class MapDataView(APIView):
     def get(self, request):
-        active_tasks = TransportTask.objects.filter(
-            status__in=[TransportTask.Status.ASSIGNED, TransportTask.Status.IN_PROGRESS]
+        # 三维地图回放需要按工单切换：除当前执行中的任务外，也返回带规划路线的
+        # 历史工单任务（例如已取消/已完成但保留了 route 的任务），由 Unity 端分组选择。
+        candidate_tasks = TransportTask.objects.exclude(
+            status=TransportTask.Status.PENDING
         ).select_related(
             "assigned_agv", "pickup_node", "dropoff_node", "work_order", "production_plan",
             "schedule_run",
-        ).order_by("scheduled_start", "dispatch_order", "sequence_number", "id")
+        ).order_by("work_order_id", "scheduled_start", "dispatch_order", "sequence_number", "id")
+        active_tasks = [
+            task
+            for task in candidate_tasks
+            if isinstance(task.route, dict) and task.route.get("nodes")
+        ]
         routes = [
             {
                 "task_id": task.id,

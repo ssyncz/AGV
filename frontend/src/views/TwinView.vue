@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 const ready = ref(false)
 const errorMessage = ref('')
-const reloadKey = ref(0)
+const reloadKey = ref(Date.now())
 
 const twinBase = `${import.meta.env.BASE_URL}unity-twin/index.html`
 const frameSrc = computed(() => `${twinBase}?v=${reloadKey.value}`)
@@ -42,10 +42,11 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
 </script>
 
 <template>
-  <section class="panel accent twin-page">
+  <div class="workflow-page">
+<section class="panel accent twin-page">
     <div class="panel-head">
       <div>
-        <div class="panel-title">Unity 三维数字孪生</div>
+        <div class="panel-title">三维地图</div>
       </div>
       <div class="toolbar-right twin-toolbar">
         <span class="tag" :class="{ 'twin-tag-ready': ready }">{{ ready ? '三维场景已就绪' : '三维场景加载中…' }}</span>
@@ -54,13 +55,13 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
         <a class="btn btn-sm" :href="twinBase" target="_blank" rel="noopener">新窗口打开</a>
       </div>
     </div>
-    <div class="panel-body twin-body">
-      <div class="twin-stage">
+      <div class="panel-body twin-body">
+        <div class="twin-stage">
         <iframe
           :key="reloadKey"
           :src="frameSrc"
           class="twin-frame"
-          title="AGV Unity 三维数字孪生"
+          title="AGV Unity 三维地图"
           allow="fullscreen; autoplay"
           allowfullscreen
         ></iframe>
@@ -70,14 +71,14 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
           <button class="btn btn-sm" type="button" @click="reloadScene">重试</button>
         </div>
       </div>
-      <p class="twin-hint">
-        操作：在画面底部 TRANSPORT PLAYBACK 选择工单并点击 Play / Pause / Restart / Speed，播放时工单内多台 AGV 会同时沿各自规划道路行驶，每台车送完货后继续执行自己的下一顺位任务，全部完成后按道路最短路返回待命点。拖动空白区域旋转视角，滚轮缩放。数据与「地图监控」共享同一套 Django 调度数据。
-      </p>
-    </div>
-  </section>
+      </div>
+    </section>
+  </div>
 </template>
 
 <style scoped>
+.workflow-page { display: grid; gap: 14px; }
+.workflow-page > .tool-flow { margin-bottom: 0; }
 .twin-page { display: flex; flex-direction: column; }
 .twin-page .panel-title { white-space: nowrap; }
 .twin-toolbar { flex-wrap: wrap; justify-content: flex-end; }
@@ -85,8 +86,8 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
 .twin-body { padding-top: 12px; }
 .twin-stage {
   position: relative;
-  height: calc(100vh - 305px);
-  min-height: 520px;
+  height: calc(133.333dvh - 573.333px);
+  min-height: 480px;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -108,5 +109,4 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
   color: #ffb0a8;
   background: rgba(9, 17, 26, 0.94);
 }
-.twin-hint { margin: 10px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 </style>

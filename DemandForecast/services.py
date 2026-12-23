@@ -75,9 +75,9 @@ SERIES_SOURCES = {
     OLIST_ORDERS_SERIES: "Olist 巴西电商平台的每日下单数，2017-02 至 2018-07",
 }
 SERIES_LABELS = {
-    SYNTHETIC_SERIES: "内置合成订单",
-    "online_retail_daily": "Online Retail 真实日订单",
-    STORE_ITEM_SALES_SERIES: "门店商品日销量",
+    SYNTHETIC_SERIES: "内置合成刀具订单",
+    "online_retail_daily": "Online Retail 刀具订单（演示）",
+    STORE_ITEM_SALES_SERIES: "门店刀具订单销量",
     OLIST_ORDERS_SERIES: "Olist 真实日订单",
 }
 
@@ -192,7 +192,7 @@ def _resolve_series_path(name: str) -> Path:
         stem = stem[:-4]
     path = (SERIES_DIR / f"{stem}.csv").resolve()
     if path.parent != SERIES_DIR.resolve() or not path.is_file():
-        raise DemandForecastError(f"订单序列不存在：{name}")
+        raise DemandForecastError(f"刀具订单序列不存在：{name}")
     return path
 
 
@@ -202,7 +202,7 @@ def load_series(name: str) -> list[dict]:
         return generate_order_series()
     frame = pd.read_csv(_resolve_series_path(name))
     if not {"date", "order_count"}.issubset(frame.columns):
-        raise DemandForecastError("订单序列必须包含 date 与 order_count 字段。")
+        raise DemandForecastError("刀具订单序列必须包含 date 与 order_count 字段。")
     normalized = _normalize_history(frame)
     return [
         {"date": row.date.strftime("%Y-%m-%d"), "order_count": round(float(row.order_count), 2)}
@@ -232,7 +232,7 @@ def _infer_frequency(frame: pd.DataFrame) -> tuple[str, int, int]:
 def _normalize_history(history: Iterable[dict] | pd.DataFrame, meta: dict | None = None) -> pd.DataFrame:
     frame = history.copy() if isinstance(history, pd.DataFrame) else pd.DataFrame(list(history))
     if frame.empty:
-        raise DemandForecastError("历史订单数据不能为空。")
+        raise DemandForecastError("历史刀具订单数据不能为空。")
     # 先做列名标准化（兼容 date/sales、store/item 多序列），再校验
     frame, _info = standardize_frame(frame)
     if meta is not None:
@@ -242,7 +242,7 @@ def _normalize_history(history: Iterable[dict] | pd.DataFrame, meta: dict | None
     normalized["order_count"] = pd.to_numeric(normalized["order_count"], errors="coerce")
     normalized = normalized.dropna().sort_values("date").drop_duplicates("date")
     if len(normalized) < 30:
-        raise DemandForecastError("至少需要 30 条有效历史订单数据。")
+        raise DemandForecastError("至少需要 30 条有效历史刀具订单数据。")
     return normalized.reset_index(drop=True)
 
 
@@ -289,7 +289,7 @@ def _holt_winters_forecast(
     seasonal = params.get("seasonal", "add")
     use_seasonal = seasonal in {"add", "mul"} and len(series) >= 2 * period
     if (trend == "mul" or seasonal == "mul") and np.any(series.to_numpy() <= 0):
-        raise ValueError("乘法 Holt-Winters 要求订单量全部大于 0")
+        raise ValueError("乘法 Holt-Winters 要求刀具订单量全部大于 0")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         model = ExponentialSmoothing(

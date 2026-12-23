@@ -1103,9 +1103,9 @@ def create_transport_task(
         try:
             weight = float(weight)
         except (TypeError, ValueError) as exc:
-            raise OperationError("货物重量必须是数字。") from exc
+            raise OperationError("刀具重量必须是数字。") from exc
         if weight <= 0:
-            raise OperationError("货物重量必须大于 0。")
+            raise OperationError("刀具重量必须大于 0。")
         plan = work_order.production_plans.order_by("-created_at").first()
         steps = create_default_operation_steps(work_order)
         logistics_step = next(

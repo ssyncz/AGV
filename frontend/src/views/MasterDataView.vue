@@ -3,6 +3,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import { nodeLabel } from '../nodeLabels'
 
 const emit = defineEmits(['notify'])
 const data = ref({ sites: [], products: [], equipment: [], work_calendars: [] })
@@ -111,7 +112,7 @@ onMounted(() => { load(); loadMapNodes() })
       <div class="panel-body">
         <div class="form-grid"><div class="field"><label>设备编号</label><input v-model="equipmentForm.code" class="input" /></div><div class="field"><label>设备名称</label><input v-model="equipmentForm.name" class="input" /></div><div class="field"><label>设备类型</label><input v-model="equipmentForm.equipment_type" class="input" /></div><div class="field"><label>所属站点</label><select v-model="equipmentForm.site" class="select"><option v-for="site in data.sites" :key="site.id" :value="site.id">{{ site.name }}</option></select></div></div>
         <button class="btn btn-primary mt-12" :disabled="busy === 'equipment'" @click="create('equipment')">新增设备</button>
-        <div class="table-wrap mt-16"><table><thead><tr><th>设备编号</th><th>名称</th><th>类型</th><th>站点</th><th>地图站点</th><th>状态</th><th>最后诊断</th></tr></thead><tbody><tr v-for="item in data.equipment" :key="item.id"><td class="mono">{{ item.code }}</td><td>{{ item.name || '--' }}</td><td>{{ item.equipment_type || '--' }}</td><td>{{ item.site_detail?.name || '--' }}</td><td><select class="select select-sm" :value="item.metadata?.map_node || ''" @change="saveMapNode(item, $event.target.value)"><option value="">未设置</option><option v-for="node in mapNodes" :key="node.id" :value="node.code">{{ node.code }} · {{ node.name }}</option></select></td><td><StatusBadge :status="item.status" :label="item.status_display" /></td><td class="small">{{ item.last_seen_at ? new Date(item.last_seen_at).toLocaleString('zh-CN', { hour12: false }) : '--' }}</td></tr><tr v-if="!data.equipment.length"><td colspan="7"><InkEmptyState image="inspection" title="暂无设备" compact /></td></tr></tbody></table></div>
+        <div class="table-wrap mt-16"><table><thead><tr><th>设备编号</th><th>名称</th><th>类型</th><th>站点</th><th>地图站点</th><th>状态</th><th>最后诊断</th></tr></thead><tbody><tr v-for="item in data.equipment" :key="item.id"><td class="mono">{{ item.code }}</td><td>{{ item.name || '--' }}</td><td>{{ item.equipment_type || '--' }}</td><td>{{ item.site_detail?.name || '--' }}</td><td><select class="select select-sm" :value="item.metadata?.map_node || ''" @change="saveMapNode(item, $event.target.value)"><option value="">未设置</option><option v-for="node in mapNodes" :key="node.id" :value="node.code">{{ nodeLabel(node) }}</option></select></td><td><StatusBadge :status="item.status" :label="item.status_display" /></td><td class="small">{{ item.last_seen_at ? new Date(item.last_seen_at).toLocaleString('zh-CN', { hour12: false }) : '--' }}</td></tr><tr v-if="!data.equipment.length"><td colspan="7"><InkEmptyState image="inspection" title="暂无设备" compact /></td></tr></tbody></table></div>
       </div>
     </section>
 

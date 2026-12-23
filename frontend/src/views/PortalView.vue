@@ -62,9 +62,10 @@ const modules = [
 
   { path: '/dispatch', label: '调度中心', icon: 'dart', group: '生产执行', tint: 'teal', hot: ['调度', 'AGV', '协同'] },
   { path: '/tasks', label: '运输任务', icon: 'cart', group: '生产执行', tint: 'cyan', hot: ['任务', '运输', '路线'] },
-  { path: '/map', label: '三维地图', icon: 'compass', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线'] },
+  { path: '/twin', label: '三维地图', icon: 'compass', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线', '孪生'] },
   { path: '/plans', label: '生产计划', icon: 'calendar', group: '生产执行', tint: 'amber', hot: ['计划', '排程', '预测'] },
 
+  { path: '/tool-archive', label: '刀具档案', icon: 'insert', group: '资源与质量', tint: 'emerald', hot: ['刀具', '换刀', '磨损'] },
   { path: '/agvs', label: 'AGV 管理', icon: 'wheel', group: '资源与质量', tint: 'sky', hot: ['车辆', '电量', '载重'] },
   { path: '/equipment', label: '设备监测', icon: 'insert', group: '资源与质量', tint: 'violet', hot: ['设备', '振动', '磨损'] },
   { path: '/vision', label: '视觉质检', icon: 'lens', group: '资源与质量', tint: 'fuchsia', hot: ['质检', '缺陷', '图像'] },
@@ -161,7 +162,7 @@ const promos = [
       <p v-if="task && changeError" class="journey-note" role="status">{{ changeError }}</p>
       <ToolChangeTimeline v-else-if="task" class="mt-12" :change="currentChange" :delivery="delivery" :recovery="recovery" />
       <div class="journey-actions">
-        <RouterLink v-if="task?.route?.nodes?.length" :to="{ path: '/map', query: { task: task.id } }">看路线 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink v-if="task?.route?.nodes?.length" :to="{ path: '/twin', query: { task: task.id } }">看路线 <span aria-hidden="true">↗</span></RouterLink>
         <RouterLink :to="{ path: '/tasks', query: task ? { task: task.id } : {} }">{{ task ? '任务详情' : '运输任务' }} <span aria-hidden="true">↗</span></RouterLink>
         <RouterLink :to="{ path: '/tool-archive', query: task ? { task: task.task_no } : {} }">刀具档案 <span aria-hidden="true">↗</span></RouterLink>
       </div>

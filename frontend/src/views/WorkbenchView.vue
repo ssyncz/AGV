@@ -10,7 +10,7 @@ const modules = [
 
   { path: '/dispatch', label: '调度中心', icon: '⌁', group: '生产执行', tint: 'teal', hot: ['调度', 'AGV', '协同'] },
   { path: '/tasks', label: '运输任务', icon: '◇', group: '生产执行', tint: 'cyan', hot: ['任务', '运输', '路线'] },
-  { path: '/map', label: '地图监控', icon: '◎', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线'] },
+  { path: '/twin', label: '三维地图', icon: '◎', group: '生产执行', tint: 'emerald', hot: ['地图', '定位', '路线', '孪生'] },
   { path: '/plans', label: '生产计划', icon: '▥', group: '生产执行', tint: 'amber', hot: ['计划', '排程', '预测'] },
 
   { path: '/agvs', label: 'AGV 管理', icon: '▣', group: '资源与质量', tint: 'sky', hot: ['车辆', '电量', '载重'] },

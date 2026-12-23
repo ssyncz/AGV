@@ -123,6 +123,30 @@ class ToolChangeRecord(models.Model):
         related_name="tool_changes",
         verbose_name="换刀设备",
     )
+    work_order = models.ForeignKey(
+        "Operations.WorkOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tool_change_records",
+        verbose_name="关联工单",
+    )
+    change_task = models.OneToOneField(
+        "SchedulingDecision.TransportTask",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tool_change_record",
+        verbose_name="新刀配送任务",
+    )
+    return_task = models.OneToOneField(
+        "SchedulingDecision.TransportTask",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tool_return_record",
+        verbose_name="旧刀回收任务",
+    )
     old_tool = models.ForeignKey(
         Tool,
         on_delete=models.SET_NULL,

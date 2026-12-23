@@ -74,13 +74,33 @@ class ToolChangeRecordSerializer(serializers.ModelSerializer):
     equipment_code = serializers.CharField(source="equipment.code", read_only=True, allow_null=True)
     old_tool_code = serializers.CharField(source="old_tool.code", read_only=True, allow_null=True)
     new_tool_code = serializers.CharField(source="new_tool.code", read_only=True, allow_null=True)
+    work_order_no = serializers.CharField(source="work_order.order_no", read_only=True, allow_null=True)
+    change_task_status = serializers.SerializerMethodField()
+    change_task_status_display = serializers.SerializerMethodField()
+    return_task_status = serializers.SerializerMethodField()
+    return_task_status_display = serializers.SerializerMethodField()
 
     class Meta:
         model = ToolChangeRecord
         fields = [
             "id", "equipment", "equipment_code", "old_tool", "old_tool_code",
             "new_tool", "new_tool_code", "old_wear", "old_used_minutes",
+            "work_order", "work_order_no", "change_task", "return_task",
+            "change_task_status", "change_task_status_display",
+            "return_task_status", "return_task_status_display",
             "status", "status_display", "operator", "change_task_no",
             "return_task_no", "note", "created_at", "completed_at",
         ]
         read_only_fields = fields
+
+    def get_change_task_status(self, obj):
+        return obj.change_task.status if obj.change_task_id else None
+
+    def get_change_task_status_display(self, obj):
+        return obj.change_task.get_status_display() if obj.change_task_id else None
+
+    def get_return_task_status(self, obj):
+        return obj.return_task.status if obj.return_task_id else None
+
+    def get_return_task_status_display(self, obj):
+        return obj.return_task.get_status_display() if obj.return_task_id else None

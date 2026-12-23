@@ -364,7 +364,7 @@ class ToolChangeRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
     serializer_class = ToolChangeRecordSerializer
     queryset = ToolChangeRecord.objects.select_related(
-        "equipment", "old_tool", "new_tool"
+        "equipment", "old_tool", "new_tool", "work_order", "change_task", "return_task"
     ).all()
 
     @action(detail=True, methods=["post"], url_path="return")
