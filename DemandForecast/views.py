@@ -142,16 +142,14 @@ class ForecastPredictView(APIView):
             history, source, series_name = _history_from_request(request)
             horizon = int(request.data.get("horizon", 14))
             model = str(request.data.get("model") or "auto")
-            if series_name is None:
+            # Hash the data and options so uploaded and manually entered
+            # histories, as well as built-in series, can reuse a calculation.
+            cache_input = json.dumps([history, horizon, model.strip().lower()], ensure_ascii=False)
+            cache_key = "forecast:v4:" + sha256(cache_input.encode("utf-8")).hexdigest()
+            result = cache.get(cache_key)
+            if result is None:
                 result = forecast_demand(history, horizon=horizon, model=model)
-            else:
-                # Include the dataset contents so replacing a CSV invalidates the result.
-                cache_input = json.dumps([series_name, history, horizon, model])
-                cache_key = "forecast:v3:" + sha256(cache_input.encode("utf-8")).hexdigest()
-                result = cache.get(cache_key)
-                if result is None:
-                    result = forecast_demand(history, horizon=horizon, model=model)
-                    cache.set(cache_key, result, timeout=3600)
+                cache.set(cache_key, result, timeout=3600)
         except (DemandForecastError, TypeError, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
