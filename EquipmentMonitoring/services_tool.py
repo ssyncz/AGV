@@ -1,8 +1,6 @@
 """换刀闭环：刀具状态 → 换刀建议 → 生成刀具配送运输任务 → 执行换刀。"""
 from __future__ import annotations
 
-import uuid
-
 from django.db import transaction
 from django.utils import timezone
 
@@ -113,7 +111,7 @@ def create_change_task(tool: Tool, *, actor: str = "system", notes: str = "", wo
         work_order = WorkOrder.objects.filter(pk=work_order_id).first()
 
     task = TransportTask.objects.create(
-        task_no=f"TC-{equipment_code}-{replacement.code}-{uuid.uuid4().hex[:4].upper()}",
+        task_no=TransportTask.next_tool_logistics_no(),
         biz_type=TransportTask.BizType.TOOL_CHANGE,
         work_order=work_order,
         pickup_node=pickup,
@@ -205,7 +203,7 @@ def create_return_task(record: ToolChangeRecord, *, actor: str = "system") -> "o
 
     equipment_code = record.equipment.code if record.equipment else "STATION"
     task = TransportTask.objects.create(
-        task_no=f"RT-{equipment_code}-{record.old_tool.code}-{uuid.uuid4().hex[:4].upper()}",
+        task_no=TransportTask.next_tool_logistics_no(),
         biz_type=TransportTask.BizType.TOOL_RETURN,
         work_order=record.equipment and None,
         pickup_node=pickup,

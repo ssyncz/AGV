@@ -195,13 +195,16 @@ export const api = {
   equipmentTools: () => request('/equipment/tools/').then(unwrap),
   toolChangeHistory: () => readAll('/equipment/tool-changes/'),
   toolArchive: async () => {
-    const [tools, changes, deliveries, returns] = await Promise.all([
+    const [tools, changes, tasks] = await Promise.all([
       readAll('/equipment/tools/'),
       readAll('/equipment/tool-changes/'),
-      readAll('/tasks/?search=TC-'),
-      readAll('/tasks/?search=RT-'),
+      readAll('/tasks/'),
     ])
-    return { tools, changes, tasks: [...deliveries, ...returns] }
+    return {
+      tools,
+      changes,
+      tasks: tasks.filter((task) => ['tool_change', 'tool_return'].includes(task.biz_type)),
+    }
   },
   toolAdvice: (id, nextTaskMinutes = 90) =>
     request(`/equipment/tools/${id}/advice/`, {

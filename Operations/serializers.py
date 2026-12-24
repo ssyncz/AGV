@@ -105,12 +105,11 @@ class WorkOrderSerializer(serializers.ModelSerializer):
             "operation_steps",
         ]
         read_only_fields = [
-            "status", "quality_status", "block_reason", "released_at", "started_at",
+            "order_no", "status", "quality_status", "block_reason", "released_at", "started_at",
             "completed_at", "task_count", "completed_task_count", "open_alert_count",
             "production_plans", "operation_steps", "created_at", "updated_at",
         ]
         extra_kwargs = {
-            "order_no": {"required": False, "allow_blank": True},
             "site": {"required": False, "allow_null": True},
             "product": {"required": False, "allow_null": True},
         }

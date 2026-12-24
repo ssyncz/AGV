@@ -68,7 +68,7 @@ const workflowNext = computed(() => {
     return {
       to: { path: '/equipment', query: { work_order: selectedOrder.value.id } },
       label: '进入设备监测',
-      hint: `工单 ${selectedOrder.value.order_no} 已定位，下一步进入设备加工监测并根据刀具磨损与寿命触发换刀。`,
+      hint: `${selectedOrder.value.order_no} 已定位，下一步进入设备加工监测并根据刀具磨损与寿命触发换刀。`,
     }
   }
   return {
@@ -179,7 +179,7 @@ async function createOrder() {
     const created = await api.createWorkOrder(payload)
     createForm.title = ''
     createForm.notes = ''
-    emit('notify', { message: `工单 ${created.order_no} 已创建` })
+    emit('notify', { message: `${created.order_no} 已创建` })
     await loadOrders()
     await router.push({ path: '/work-orders', query: { view: 'detail', work_order: created.id } })
   } catch (error) {
@@ -249,14 +249,14 @@ async function cancelWorkOrder() {
   const order = selectedOrder.value
   if (!order) return
   const confirmed = window.confirm(
-    `确认取消工单 ${order.order_no}？
+    `确认取消 ${order.order_no}？
 该工单下所有未完成运输任务和生产工序将一并取消，此操作不可恢复。`,
   )
   if (!confirmed) return
   busy.value = 'cancel'
   try {
     await api.workOrderAction(order.id, 'cancel', { reason: '一键取消工单' })
-    emit('notify', { message: `工单 ${order.order_no} 及关联任务已全部取消` })
+    emit('notify', { message: `${order.order_no} 及关联任务已全部取消` })
     await Promise.all([loadOrders(), loadTimeline()])
   } catch (error) {
     emit('notify', { message: error.message, type: 'error' })

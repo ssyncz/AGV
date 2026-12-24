@@ -150,6 +150,7 @@ class Command(BaseCommand):
                 ),
             },
             actor="presentation-demo",
+            order_no=DEMO_ORDER_NO,
         )
         task = create_transport_task(
             work_order.id,

@@ -952,7 +952,7 @@ onUnmounted(() => {
                 <InkMetric label="换算比例" icon="abacus" tone="violet"><strong>{{ planResult.tasks_per_order }} 任务/单</strong></InkMetric>
               </div>
               <RouterLink v-if="planResult.work_order" class="notice success mt-12" :to="{ path: '/work-orders', query: { work_order: planResult.work_order } }">
-                已同步创建执行工单 <strong class="mono">{{ planResult.work_order_no }}</strong>，点击查看工单主线与质量/设备记录。
+                已同步创建 <strong class="mono">{{ planResult.work_order_no }}</strong>，点击查看工单主线与质量/设备记录。
               </RouterLink>
               <label class="deadline-option mt-16">
                 <input v-model="planConfig.strict_deadlines" type="checkbox" />

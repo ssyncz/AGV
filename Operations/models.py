@@ -1,4 +1,3 @@
-import uuid
 from datetime import time
 
 from django.core.validators import MinValueValidator
@@ -189,11 +188,19 @@ class WorkOrder(models.Model):
         verbose_name = "生产工单"
         verbose_name_plural = "生产工单"
 
+    @classmethod
+    def next_order_no(cls):
+        prefix = f"工单-{timezone.localdate():%Y%m%d}-"
+        used = []
+        for value in cls.objects.filter(order_no__startswith=prefix).values_list("order_no", flat=True):
+            suffix = value[len(prefix):]
+            if suffix.isdigit():
+                used.append(int(suffix))
+        return f"{prefix}{max(used, default=0) + 1:02d}"
+
     def save(self, *args, **kwargs):
         if not self.order_no:
-            self.order_no = (
-                f"WO-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
-            )
+            self.order_no = self.next_order_no()
         return super().save(*args, **kwargs)
 
     def __str__(self):

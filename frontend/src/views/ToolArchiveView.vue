@@ -17,11 +17,11 @@ const demo = {
     { id: 47, code: 'T-047', name: '硬质合金外圆车刀', equipment_code: 'CNC-03', status: 'in_use', status_display: '在机', wear_ratio: 0.042, threshold: 0.78, used_minutes: 11, life_minutes: 250, remaining_minutes: 239, created_at: since + '08:00:00+08:00' },
   ],
   changes: [
-    { id: 1, old_tool: 14, new_tool: 47, new_tool_code: 'T-047', equipment_code: 'CNC-03', old_wear: 0.864, change_task_no: 'TC-CNC-03-T-047', return_task_no: 'RT-CNC-03-T-014', created_at: since + '13:29:00+08:00', completed_at: since + '13:47:00+08:00' },
+    { id: 1, old_tool: 14, new_tool: 47, new_tool_code: 'T-047', equipment_code: 'CNC-03', old_wear: 0.864, change_task_no: '刀具物流-20261207-01', return_task_no: '刀具物流-20261207-02', created_at: since + '13:29:00+08:00', completed_at: since + '13:47:00+08:00' },
   ],
   tasks: [
-    { task_no: 'TC-CNC-03-T-047', status_display: '已完成', assigned_agv_detail: { code: 'AGV-02' }, pickup_node_detail: { name: '刀具库' }, dropoff_node_detail: { name: '车床 CNC-03' }, completed_at: since + '13:40:00+08:00' },
-    { task_no: 'RT-CNC-03-T-014', status_display: '已完成', assigned_agv_detail: { code: 'AGV-04' }, pickup_node_detail: { name: '车床 CNC-03' }, dropoff_node_detail: { name: '旧刀回收站' }, completed_at: since + '14:02:00+08:00' },
+    { task_no: '刀具物流-20261207-01', status_display: '已完成', assigned_agv_detail: { code: 'AGV-02' }, pickup_node_detail: { name: '刀具库' }, dropoff_node_detail: { name: '车床 CNC-03' }, completed_at: since + '13:40:00+08:00' },
+    { task_no: '刀具物流-20261207-02', status_display: '已完成', assigned_agv_detail: { code: 'AGV-04' }, pickup_node_detail: { name: '车床 CNC-03' }, dropoff_node_detail: { name: '旧刀回收站' }, completed_at: since + '14:02:00+08:00' },
   ],
 }
 

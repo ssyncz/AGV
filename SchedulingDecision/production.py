@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import uuid
 from datetime import date, datetime, time, timedelta
 
 from django.db import transaction
@@ -17,6 +16,17 @@ MAX_TASKS_PER_PLAN = 2000
 
 class ProductionPlanningError(ValueError):
     """预测转生产计划时的输入或业务约束错误。"""
+
+
+def _next_plan_no():
+    prefix = f"计划-{timezone.localdate():%Y%m%d}-"
+    used = []
+    for value in ProductionPlan.objects.filter(plan_no__startswith=prefix).values_list("plan_no", flat=True):
+        suffix = value[len(prefix):]
+        if suffix.isdigit():
+            used.append(int(suffix))
+    return f"{prefix}{max(used, default=0) + 1:02d}"
+
 
 
 def _number(payload: dict, key: str, default: float) -> float:
@@ -268,7 +278,7 @@ def generate_production_plan(
         raise ProductionPlanningError("预测总量过小，按当前任务换算比例没有生成任务。")
 
     planning_end = allocations[-1]["demand_day"]
-    plan_no = f"PP-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+    plan_no = _next_plan_no()
     name = str(payload.get("name") or f"刀具需求预测计划 {forecast_run_id}")[:128]
 
     with transaction.atomic():

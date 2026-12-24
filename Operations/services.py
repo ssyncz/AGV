@@ -386,6 +386,7 @@ def create_work_order(
     *,
     actor: str = "system",
     trace_id: str = "",
+    order_no: str | None = None,
 ) -> WorkOrder:
     title = str(payload.get("title") or "").strip()
     if not title:
@@ -417,7 +418,7 @@ def create_work_order(
             raise OperationError("planned_start 必须是 YYYY-MM-DD 日期。") from exc
 
     work_order = WorkOrder.objects.create(
-        order_no=str(payload.get("order_no") or "").strip(),
+        order_no=str(order_no or "").strip(),
         title=title,
         site=site,
         product=product,
@@ -431,7 +432,7 @@ def create_work_order(
     record_event(
         work_order=work_order,
         event_type="work_order.created",
-        summary=f"创建工单 {work_order.order_no}",
+        summary=f"已创建 {work_order.order_no}",
         actor=actor,
         trace_id=trace_id,
         payload={"title": work_order.title},
@@ -472,13 +473,13 @@ def create_work_order_from_plan(
         planned_start=plan.planning_start,
         due_at=due_at,
         released_at=timezone.now(),
-        notes=f"由生产计划 {plan.plan_no} 自动生成。",
+        notes=f"由 {plan.plan_no} 自动生成。",
     )
     create_default_operation_steps(work_order)
     record_event(
         work_order=work_order,
         event_type="work_order.created",
-        summary=f"由生产计划 {plan.plan_no} 生成工单",
+        summary=f"由 {plan.plan_no} 生成工单",
         actor=actor,
         trace_id=trace_id,
         payload={"plan_id": plan.id, "plan_no": plan.plan_no},

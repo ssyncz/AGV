@@ -75,6 +75,30 @@ class SchedulingFlowTests(TestCase):
         )
         self.assertFalse(names["S1"].endswith("工作站"))
 
+    def test_tool_logistics_numbers_use_daily_sequence(self):
+        prefix = f"刀具物流-{timezone.localdate():%Y%m%d}-"
+        pickup = MapNode.objects.get(code="S10")
+        dropoff = MapNode.objects.get(code="S6")
+        first = TransportTask.objects.create(
+            task_no=TransportTask.next_tool_logistics_no(),
+            biz_type=TransportTask.BizType.TOOL_CHANGE,
+            pickup_node=pickup,
+            dropoff_node=dropoff,
+            cargo_name="新刀配送",
+            cargo_weight=2,
+        )
+        second = TransportTask.objects.create(
+            task_no=TransportTask.next_tool_logistics_no(),
+            biz_type=TransportTask.BizType.TOOL_RETURN,
+            pickup_node=dropoff,
+            dropoff_node=pickup,
+            cargo_name="旧刀回收",
+            cargo_weight=2,
+        )
+        self.assertEqual(first.task_no, f"{prefix}01")
+        self.assertEqual(second.task_no, f"{prefix}02")
+
+
     def test_single_dispatch_builds_route_and_updates_status(self):
         task = TransportTask.objects.filter(status=TransportTask.Status.PENDING).first()
         result = dispatch_single(task.id)
@@ -290,6 +314,8 @@ class ProductionPlanningApiTests(TestCase):
         self.assertEqual(response.status_code, 201)
         plan_id = response.data["plan"]["id"]
         plan = ProductionPlan.objects.get(pk=plan_id)
+        self.assertRegex(plan.plan_no, r"^计划-\d{8}-\d{2,}$")
+        self.assertRegex(plan.work_order.order_no, r"^工单-\d{8}-\d{2,}$")
         tasks = list(plan.tasks.all())
         self.assertGreater(len(tasks), 0)
         self.assertEqual(len(tasks), plan.task_count)

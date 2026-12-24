@@ -245,7 +245,7 @@ async function runDetect() {
         : await api.visionDetect(payload)
     }
     notify(result.value.work_order_no
-      ? `检测完成并已关联工单 ${result.value.work_order_no}`
+      ? `检测完成并已关联 ${result.value.work_order_no}`
       : `检测完成，用时 ${result.value.elapsed_ms} ms`)
     await loadOverview()
     await loadWorkOrders()

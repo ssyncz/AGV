@@ -11,8 +11,8 @@ const route = useRoute()
 const mainSteps = [
   { key: 'forecast', to: '/forecast', label: '进入预测', position: 'node-forecast' },
   { key: 'plan', to: { path: '/forecast', query: { step: 'plan' } }, label: '进入计划', position: 'node-plan' },
-  { key: 'transport', to: { path: '/tasks', query: { scope: 'tool' } }, label: '运输任务', position: 'node-transport' },
-  { key: 'dispatch', to: { path: '/dispatch', query: { scope: 'tool' } }, label: 'AGV调度', position: 'node-dispatch' },
+  { key: 'transport', to: '/tasks', label: '运输任务', position: 'node-transport' },
+  { key: 'dispatch', to: '/dispatch', label: 'AGV调度', position: 'node-dispatch' },
   { key: 'twin', to: '/twin', label: '三维地图', position: 'node-twin' },
   { key: 'quality', to: '/vision', label: '产品质检', position: 'node-quality' },
 ]
@@ -76,8 +76,8 @@ const activeKey = computed(() => {
 <style scoped>
 .tool-flow {
   width: 100%;
-  margin-bottom: 14px;
-  padding: 6px 0 10px;
+  margin-bottom: 16px;
+  padding: 10px 0 14px;
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -85,7 +85,7 @@ const activeKey = computed(() => {
 .tool-flow-track {
   position: relative;
   width: 100%;
-  max-width: 1180px;
+  max-width: 1240px;
   min-width: 980px;
   height: 220px;
   margin: 0 auto;
@@ -110,16 +110,17 @@ const activeKey = computed(() => {
   z-index: 0;
   width: 100%;
   height: 100%;
-  color: #f26b21;
+  color: #d7bb91;
   overflow: visible;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .24));
+  opacity: .78;
+  filter: drop-shadow(0 0 8px rgba(215, 187, 145, .2));
   pointer-events: none;
 }
 
 .flow-line {
   fill: none;
   stroke: currentColor;
-  stroke-width: 4.8;
+  stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -133,52 +134,54 @@ const activeKey = computed(() => {
   position: absolute;
   z-index: 1;
   width: 13.2%;
-  height: 56px;
+  height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
+  padding: 0 12px;
   box-sizing: border-box;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  color: var(--text);
-  background: linear-gradient(145deg, var(--fill-1), var(--panel));
-  box-shadow: 0 6px 14px rgba(37, 54, 48, .10);
+  border: 1px solid rgba(247, 245, 239, .22);
+  border-radius: 3px;
+  color: rgba(247, 245, 239, .82);
+  background: rgba(8, 10, 12, .76);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .24);
+  backdrop-filter: blur(14px);
   text-align: center;
   text-decoration: none;
   transform: translateX(-50%);
-  transition: border-color 160ms ease, background 160ms ease, color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+  transition: border-color 190ms ease, background 190ms ease, color 190ms ease, transform 190ms ease, box-shadow 190ms ease;
 }
 
 .flow-node:hover {
   z-index: 2;
-  border-color: var(--green);
-  background: var(--nav-hover-bg);
-  box-shadow: 0 9px 18px color-mix(in srgb, var(--green) 18%, transparent);
+  border-color: rgba(215, 187, 145, .88);
+  color: #fff;
+  background: rgba(29, 25, 20, .9);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .34);
   transform: translateX(-50%) translateY(-2px);
 }
 
 .flow-node.active {
   z-index: 3;
-  border: 3px solid var(--green);
-  background: var(--nav-active-bg);
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--green) 18%, transparent),
-    0 12px 24px color-mix(in srgb, var(--green) 20%, transparent);
-  transform: translateX(-50%) translateY(-2px) scale(1.07);
+  border-color: #d7bb91;
+  color: #080a0c;
+  background: #d7bb91;
+  box-shadow: 0 16px 38px rgba(215, 187, 145, .22);
+  transform: translateX(-50%) translateY(-2px) scale(1.045);
 }
 
 .flow-node-label {
-  font-size: clamp(15px, 1.55cqw, 19px);
-  font-weight: 850;
-  letter-spacing: .01em;
+  font-family: var(--font-sans);
+  font-size: clamp(13px, 1.18cqw, 16px);
+  font-weight: 650;
+  letter-spacing: .05em;
   line-height: 1.15;
   white-space: nowrap;
 }
 
 .flow-node.active .flow-node-label {
-  color: color-mix(in srgb, var(--green) 82%, var(--text));
-  font-weight: 950;
+  color: #080a0c;
+  font-weight: 800;
 }
 
 .node-forecast { left: 8.8%; top: 24px; }

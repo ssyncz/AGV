@@ -29,13 +29,13 @@ try {
 
 // 在整站共用的水墨主题中切换深浅配色。
 const theme = ref(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
-const themeLabel = computed(() => (theme.value === 'dark' ? '夜墨' : '宣纸'))
+const themeLabel = computed(() => (theme.value === 'dark' ? '曜黑' : '云白'))
 
 function applyTheme(next) {
   theme.value = next
   document.documentElement.dataset.theme = next
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', next === 'light' ? '#f3efe3' : '#212622')
+  if (meta) meta.setAttribute('content', next === 'light' ? '#f3f2ef' : '#050607')
   // 手动切换后去掉 ?theme=，避免刷新时 URL 参数又把主题拉回去
   const url = new URL(window.location.href)
   if (url.searchParams.has('theme')) {
@@ -90,7 +90,7 @@ const navigationSections = [
       },
       {
         id: 'tasks',
-        to: { path: '/tasks', query: { scope: 'tool' } },
+        to: '/tasks',
         label: '运输任务',
         icon: 'cart',
         group: '主链路',
@@ -98,7 +98,7 @@ const navigationSections = [
       },
       {
         id: 'dispatch',
-        to: { path: '/dispatch', query: { scope: 'tool' } },
+        to: '/dispatch',
         label: 'AGV 调度',
         icon: 'dart',
         group: '主链路',
@@ -133,6 +133,7 @@ try {
   navigationMemory.value = {}
 }
 function navigationTarget(item) {
+  if (item.id === 'tasks' || item.id === 'dispatch') return item.to
   return navigationMemory.value[item.id] || item.to
 }
 const currentNavItem = computed(() => flatNavigation.find((item) => item.match(route)))
@@ -151,6 +152,78 @@ const currentTitle = computed(() => {
   if (route.path === '/work-orders' && route.query.work_order) return '工单详情'
   return route.meta.title || '运营平台'
 })
+const routeVisuals = {
+  forecast: {
+    image: '/nev/battery-pack-2.jpg',
+    kicker: 'BATTERY SYSTEM · DEMAND INTELLIGENCE',
+    title: '电池系统壳体需求预测',
+    copy: '围绕电池托盘、下箱体、端板和液冷板，预测未来订单并驱动生产计划。',
+  },
+  plan: {
+    image: '/nev/drive-unit.jpg',
+    kicker: 'MOTOR & REDUCER · PRODUCTION PLAN',
+    title: '电机与减速器壳体生产计划',
+    copy: '将预测需求转化为可追溯的加工工单、运输任务与排程时间窗。',
+  },
+  'work-orders': {
+    image: '/nev/drive-unit.jpg',
+    kicker: 'THREE-ELECTRIC HOUSINGS · WORK ORDER',
+    title: '三电壳体加工工单',
+    copy: '覆盖驱动电机壳体、减速器壳体、电控壳体的加工执行与质量门禁。',
+  },
+  equipment: {
+    image: '/nev/cnc-spindle.jpg',
+    kicker: 'CNC SPINDLE · CONDITION MONITORING',
+    title: '机床检查与主轴状态监测',
+    copy: '持续观察主轴温度、振动、电流、转速与刀具磨损状态。',
+  },
+  'tool-change': {
+    image: '/nev/cnc-aluminum.jpg',
+    kicker: 'CUTTING TOOL · LIFE MANAGEMENT',
+    title: '换刀建议与刀具全生命周期',
+    copy: '结合刀具寿命、磨损阈值和加工任务，生成新刀配送与旧刀回收决策。',
+  },
+  'tool-archive': {
+    image: '/nev/cnc-spindle.jpg',
+    kicker: 'TOOL TRACEABILITY · DIGITAL ARCHIVE',
+    title: '刀具档案与换刀追溯',
+    copy: '追踪每一把刀具的装夹设备、加工时长、换刀记录与回收去向。',
+  },
+  tasks: {
+    image: '/nev/battery-pack.jpg',
+    kicker: 'CONTROL SYSTEM · LOGISTICS TASKS',
+    title: '三电壳体与刀具物流任务',
+    copy: '统一管理新刀配送、旧刀回收以及生产计划生成的三电壳体运输任务。',
+  },
+  dispatch: {
+    image: '/nev/agv.jpg',
+    kicker: 'AGV FLEET · INTELLIGENT DISPATCH',
+    title: 'AGV 智能调度',
+    copy: '综合车辆位置、电量、载重、交期与避碰约束，生成多车联合执行方案。',
+  },
+  twin: {
+    image: '/nev/cnc-facility.jpg',
+    kicker: 'DIGITAL TWIN · FACTORY VISUALIZATION',
+    title: '三电壳体智能工厂三维地图',
+    copy: '将设备、站点、AGV、道路与运输任务映射到可回放的数字孪生场景。',
+  },
+  vision: {
+    image: '/nev/quality-inspection.jpg',
+    kicker: 'QUALITY GATE · VISION INSPECTION',
+    title: '三电壳体产品质检',
+    copy: '识别表面裂纹、划痕、加工缺陷与几何特征，守住三电壳体出厂质量门禁。',
+  },
+}
+
+const routeVisual = computed(() => {
+  if (route.name === 'forecast') {
+    return ['plan', 'routes', 'schedule'].includes(String(route.query.step || ''))
+      ? routeVisuals.plan
+      : routeVisuals.forecast
+  }
+  return routeVisuals[String(route.name || '')] || null
+})
+
 const immersiveRoute = computed(() => route.meta.immersive === true)
 const currentSectionTab = computed(() => currentNavItem.value?.tabs?.find((tab) =>
   tab.path === route.path && (tab.tab == null || String(route.query.tab || '') === tab.tab),
@@ -247,9 +320,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-frame" :class="{ 'immersive-mode': immersiveRoute }">
+  <div class="app-frame" :class="{ 'immersive-mode': immersiveRoute, 'home-shell': route.name === 'workbench' }">
     <div class="titlebar">
-      <div class="titlebar-title">{{ currentTitle }} — 刀剑如梦</div>
+      <div class="titlebar-title">三电壳体智能机加工 · 数字运营平台</div>
       <div class="titlebar-side">
         <button
           class="theme-toggle"
@@ -266,7 +339,7 @@ onUnmounted(() => {
             <path d="M12 2.8v2.1M12 19.1v2.1M4.5 4.5l1.5 1.5M18 18l1.5 1.5M2.8 12h2.1M19.1 12h2.1M4.5 19.5 6 18M18 6l1.5-1.5" />
           </svg>
         </button>
-        <span class="sync-chip" :class="{ offline: !online }">{{ online ? '运营服务已连接' : '后端未连接' }}</span>
+        <span class="sync-chip" :class="{ offline: !online }">{{ online ? 'DATA LINKED' : 'OFFLINE' }}</span>
       </div>
     </div>
 
@@ -276,10 +349,10 @@ onUnmounted(() => {
           <i v-for="leaf in 4" :key="leaf"></i>
         </div>
         <div class="brand">
-          <img class="brand-logo" src="/dao-jian-logo.png" alt="" />
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
           <div class="brand-copy">
-            <div class="brand-title">刀剑如梦</div>
-            <div class="brand-subtitle">刀具运维 · AGV 调度</div>
+            <div class="brand-title">AURORA</div>
+            <div class="brand-subtitle">三电智造 · NEV PRECISION</div>
           </div>
           <button
             class="sidebar-toggle"
@@ -338,6 +411,17 @@ onUnmounted(() => {
         </div>
 
         <ToolWorkflowNav v-if="showWorkflowNav" />
+
+        <section v-if="routeVisual" :key="route.fullPath" class="route-visual" :aria-label="routeVisual.title">
+          <img :src="routeVisual.image" :alt="routeVisual.title" />
+          <span class="route-visual-shade" aria-hidden="true"></span>
+          <div class="route-visual-copy">
+            <p>{{ routeVisual.kicker }}</p>
+            <h2>{{ routeVisual.title }}</h2>
+            <span>{{ routeVisual.copy }}</span>
+          </div>
+          <i class="route-visual-line" aria-hidden="true"></i>
+        </section>
 
         <RouterView v-slot="{ Component }">
           <KeepAlive>

@@ -72,7 +72,7 @@ router.afterEach((to) => {
   if (to.path === '/forecast' && to.query.step === 'schedule') title = '刀具生产计划排程'
   if (to.path === '/work-orders' && to.query.view === 'create') title = '新建生产工单'
   if (to.path === '/work-orders' && to.query.work_order) title = '工单详情'
-  document.title = `${title} · 刀剑如梦`
+  document.title = `${title} · AURORA 三电智造`
 })
 
 export default router

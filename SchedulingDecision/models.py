@@ -331,6 +331,18 @@ class TransportTask(models.Model):
         verbose_name = "运输任务"
         verbose_name_plural = "运输任务"
 
+    @classmethod
+    def next_tool_logistics_no(cls):
+        from django.utils import timezone
+
+        prefix = f"刀具物流-{timezone.localdate():%Y%m%d}-"
+        used = []
+        for value in cls.objects.filter(task_no__startswith=prefix).values_list("task_no", flat=True):
+            suffix = value[len(prefix):]
+            if suffix.isdigit():
+                used.append(int(suffix))
+        return f"{prefix}{max(used, default=0) + 1:02d}"
+
     def __str__(self):
         return f"{self.task_no} ({self.cargo_name})"
 

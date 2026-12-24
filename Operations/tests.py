@@ -46,6 +46,13 @@ class WorkOrderFlowTests(TestCase):
             due_at=timezone.now() + timedelta(hours=8),
         )
 
+    def test_generated_work_order_numbers_use_daily_sequence(self):
+        prefix = f"工单-{timezone.localdate():%Y%m%d}-"
+        self.assertEqual(self.work_order.order_no, f"{prefix}01")
+        second = WorkOrder.objects.create(title="第二张测试工单")
+        self.assertEqual(second.order_no, f"{prefix}02")
+
+
     def test_complete_requires_quality_pass(self):
         transition_work_order(self.work_order.id, "release")
         transition_work_order(self.work_order.id, "start")

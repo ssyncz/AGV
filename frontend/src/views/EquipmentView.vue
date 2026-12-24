@@ -414,7 +414,7 @@ async function runDiagnosis() {
       await loadTools()
     }
     notify(result.value.work_order_no
-      ? `设备诊断完成并已关联工单 ${result.value.work_order_no}`
+      ? `设备诊断完成并已关联 ${result.value.work_order_no}`
       : `设备诊断完成：${result.value.predicted_state_label}`)
     await loadOverview()
     await loadWorkOrders()

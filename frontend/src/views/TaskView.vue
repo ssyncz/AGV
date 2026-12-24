@@ -24,7 +24,7 @@ const expanded = ref(null)
 const busyId = ref(null)
 const planFilter = computed(() => String(route.query.plan || ''))
 const workOrderFilter = computed(() => String(route.query.work_order || ''))
-const bizScope = computed(() => (String(route.query.scope || '') === 'tool' || /^(TC-|RT-)/i.test(String(route.query.search || ''))) ? 'tool' : 'all')
+const bizScope = computed(() => (String(route.query.scope || '') === 'tool' || /^(TC-|RT-|刀具物流-)/i.test(String(route.query.search || ''))) ? 'tool' : 'all')
 const isToolTask = (task) => ['tool_change', 'tool_return'].includes(task.biz_type)
 const isGroupView = computed(() => !linkedTaskId.value && !planFilter.value && !workOrderFilter.value)
 const nodeMap = computed(() => Object.fromEntries(props.nodes.map((node) => [node.id, node])))
@@ -40,7 +40,9 @@ function compareTasks(left, right) {
 }
 
 function groupKey(task) {
-  return task.work_order ? String(task.work_order) : 'unlinked'
+  if (task.work_order) return String(task.work_order)
+  if (isToolTask(task)) return `tool-${task.id}`
+  return 'unlinked'
 }
 
 const workOrderGroups = computed(() => {
@@ -48,16 +50,19 @@ const workOrderGroups = computed(() => {
   for (const task of props.tasks.filter((item) => bizScope.value !== 'tool' || isToolTask(item))) {
     const key = groupKey(task)
     if (!grouped.has(key)) {
+      const standaloneTool = !task.work_order && isToolTask(task)
       grouped.set(key, {
         id: key,
         work_order: task.work_order || null,
-        work_order_no: task.work_order_no || '未关联工单',
+        work_order_no: standaloneTool ? task.task_no : task.work_order_no || '未关联工单',
         planNumbers: new Set(),
+        isToolLogistics: standaloneTool,
+        toolTaskId: standaloneTool ? task.id : null,
         tasks: [],
       })
     }
     const group = grouped.get(key)
-    if (task.production_plan_no) group.planNumbers.add(task.production_plan_no)
+    if (!group.isToolLogistics && task.production_plan_no) group.planNumbers.add(task.production_plan_no)
     group.tasks.push(task)
   }
   return [...grouped.values()]
@@ -221,6 +226,7 @@ function deadlineState(task) {
 }
 
 function taskEntryLink(group) {
+  if (group.isToolLogistics) return { path: '/tasks', query: { task: group.toolTaskId } }
   const query = { work_order: group.id }
   if (bizScope.value === 'tool') query.scope = 'tool'
   return { path: '/tasks', query }
@@ -293,13 +299,13 @@ async function runAction(task, action) {
   <div class="workflow-page">
 <section v-if="isGroupView" class="panel">
     <div class="panel-head">
-      <div><div class="panel-title">按工单进入运输任务</div></div>
+      <div><div class="panel-title">{{ bizScope === 'tool' ? '刀具物流任务' : '按工单进入运输任务' }}</div></div>
       <div class="toolbar-right">
         <div class="segmented task-scope-switch">
           <button type="button" :class="{ active: bizScope === 'all' }" @click="setBizScope('all')">全部任务</button>
           <button type="button" :class="{ active: bizScope === 'tool' }" @click="setBizScope('tool')">刀具物流</button>
         </div>
-        <span class="tag">{{ workOrderGroups.length }} 个工单分组</span>
+        <span class="tag">{{ workOrderGroups.length }} 个任务分组</span>
       </div>
     </div>
     <div class="panel-body">
@@ -308,7 +314,7 @@ async function runAction(task, action) {
           <div class="workorder-entry-head">
             <div>
               <div class="workorder-entry-no mono">{{ group.work_order_no }}</div>
-              <div class="cell-sub">{{ group.planNumbers.length ? `计划 ${group.planNumbers.join(' / ')}` : '未关联生产计划' }}</div>
+              <div v-if="!group.isToolLogistics" class="cell-sub">{{ group.planNumbers.length ? group.planNumbers.join(' / ') : '未关联生产计划' }}</div>
             </div>
             <span class="workorder-entry-arrow">→</span>
           </div>
@@ -335,14 +341,14 @@ async function runAction(task, action) {
   <section v-else class="panel">
     <div class="panel-head">
       <div>
-        <div class="panel-title">{{ linkedTaskId ? linkedTask?.task_no || '运输任务详情' : workOrderFilter ? `工单 ${currentTaskGroup?.work_order_no || workOrderFilter}` : '生产计划运输任务' }}</div>
+        <div class="panel-title">{{ linkedTaskId ? linkedTask?.task_no || '运输任务详情' : workOrderFilter ? (currentTaskGroup?.work_order_no || workOrderFilter) : '生产计划运输任务' }}</div>
       </div>
       <div class="toolbar-right">
         <RouterLink class="btn btn-sm" to="/tasks">← 返回运输任务总览</RouterLink>
         <RouterLink v-if="linkedTask && ['tool_change', 'tool_return'].includes(linkedTask.biz_type)" class="btn btn-sm" :to="{ path: '/tool-archive', query: { task: linkedTask.task_no } }">换刀档案</RouterLink>
         <RouterLink v-if="linkedTask?.route?.nodes?.length" class="btn btn-sm" :to="{ path: '/twin', query: { task: linkedTask.id } }">看路线</RouterLink>
         <span v-if="planFilter" class="tag">计划 ID {{ planFilter }}</span>
-        <span v-if="workOrderFilter" class="tag">工单 {{ currentTaskGroup?.work_order_no || workOrderFilter }}</span>
+        <span v-if="workOrderFilter" class="tag">{{ currentTaskGroup?.work_order_no || workOrderFilter }}</span>
         <div v-if="!linkedTaskId && !planFilter" class="segmented task-scope-switch">
           <button type="button" :class="{ active: bizScope === 'all' }" @click="setBizScope('all')">全部任务</button>
           <button type="button" :class="{ active: bizScope === 'tool' }" @click="setBizScope('tool')">刀具物流</button>
@@ -355,7 +361,7 @@ async function runAction(task, action) {
     </div>
     <div class="panel-body">
       <div v-if="currentTaskGroup" class="workorder-context-strip">
-        <div><span class="ink-model-name"><InkMark icon="scroll" tone="violet" />工单任务总数</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
+        <div><span class="ink-model-name"><InkMark icon="scroll" tone="violet" />{{ bizScope === 'tool' ? '物流任务总数' : '工单任务总数' }}</span><strong>{{ currentTaskGroup.tasks.length }}</strong></div>
         <div><span class="ink-model-name"><InkMark icon="book" tone="violet" />排期批次</span><strong>{{ currentTaskGroup.scheduleRunCount }}</strong></div>
         <div class="status-tile badge-scheduled"><span class="ink-model-name"><InkMark icon="calendar" tone="indigo" />已生成调度顺序</span><strong>{{ currentTaskGroup.scheduledCount }}</strong></div>
         <div class="status-tile badge-pending"><span class="ink-model-name"><InkMark icon="bell" tone="gold" />待调度</span><strong>{{ currentTaskGroup.pendingCount }}</strong></div>
@@ -367,7 +373,7 @@ async function runAction(task, action) {
         :tasks="currentTaskGroup.tasks"
         :work-order-no="currentTaskGroup.work_order_no"
       />      <div v-if="selectedPlanIds.length" class="section-toolbar mt-12">
-        <span class="muted small">当前计划：{{ selectedPlanIds.join(' / ') }}</span>
+        <span class="muted small">关联计划：{{ selectedPlanIds.join(' / ') }}</span>
         <RouterLink class="link-btn" :to="{ path: '/tasks', query: workOrderFilter ? { work_order: workOrderFilter } : {} }">清除计划筛选</RouterLink>
       </div>
       <div v-if="scheduleRunGroups.length" class="schedule-run-stack mt-16">
@@ -392,7 +398,7 @@ async function runAction(task, action) {
                 <template v-for="task in run.tasks" :key="task.id">
                   <tr class="status-row" :class="`badge-${task.status}`">
                     <td><span v-if="task.dispatch_order" class="dispatch-order-badge">#{{ task.dispatch_order }}</span><span v-else class="tag">待排程</span></td>
-                    <td><div class="cell-main mono">{{ task.task_no }}<span v-if="task.biz_type && task.biz_type !== 'transport'" class="tag biz-tag" :class="task.biz_type">{{ task.biz_type_display }}</span></div><div class="cell-sub">{{ task.operation_step_name ? `工序 ${task.operation_step_name} · ` : '' }}<RouterLink v-if="task.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: task.work_order } }">工单 {{ task.work_order_no }}</RouterLink><span v-else>{{ task.production_plan_no ? `计划 ${task.production_plan_no}` : formatDateTime(task.created_at) }}</span></div></td>
+                    <td><div class="cell-main mono">{{ task.task_no }}<span v-if="task.biz_type && task.biz_type !== 'transport'" class="tag biz-tag" :class="task.biz_type">{{ task.biz_type_display }}</span></div><div class="cell-sub">{{ task.operation_step_name ? `工序 ${task.operation_step_name} · ` : '' }}<RouterLink v-if="task.work_order" class="link-btn" :to="{ path: '/work-orders', query: { work_order: task.work_order } }">{{ task.work_order_no }}</RouterLink><span v-else>{{ task.production_plan_no || formatDateTime(task.created_at) }}</span></div></td>
                     <td><span class="strong">{{ routeSummary(task) }}</span></td>
                     <td><div class="cell-sub">释放 {{ formatDateTime(task.release_at) }}</div><div class="cell-sub">交期 {{ formatDateTime(task.due_at) }}</div><span v-if="deadlineState(task)" class="badge" :class="deadlineState(task) === '逾期' ? 'badge-failed' : 'badge-completed'">{{ deadlineState(task) }}</span></td>
                     <td>{{ task.cargo_name }}<div class="cell-sub">{{ task.cargo_weight }} kg · P{{ task.priority }}</div></td>

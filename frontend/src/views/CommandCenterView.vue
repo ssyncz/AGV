@@ -160,7 +160,7 @@ onUnmounted(() => clearInterval(timer))
                 <p>{{ alert.message }}</p>
                 <div class="cell-sub">
                   {{ formatTime(alert.created_at) }}
-                  <span v-if="alert.work_order_no"> · 工单 {{ alert.work_order_no }}</span>
+                  <span v-if="alert.work_order_no"> · {{ alert.work_order_no }}</span>
                   <span v-if="alert.equipment_code"> · 设备 {{ alert.equipment_code }}</span>
                 </div>
               </div>

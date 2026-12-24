@@ -41,7 +41,7 @@ async function schedule(plan) {
 }
 
 async function cancel(plan) {
-  if (!window.confirm(`确认取消计划 ${plan.plan_no}？`)) return
+  if (!window.confirm(`确认取消 ${plan.plan_no}？`)) return
   busy.value = `${plan.id}-cancel`
   try {
     await api.cancelProductionPlan(plan.id)
