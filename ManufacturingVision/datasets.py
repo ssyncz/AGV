@@ -35,6 +35,7 @@ WORKPIECE_LABEL_FILE = WORKPIECE_ROOT / "labels.json"
 
 NEU_IMAGE_DIR = VISION_DATASET_ROOT / "neu"
 NEU_LABEL_FILE = NEU_IMAGE_DIR / "labels.json"
+NEU_ORDER_FILE = NEU_IMAGE_DIR / "order.json"
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -53,17 +54,31 @@ GROUP_DIRS = {
 
 
 def list_samples(group: str) -> list[str]:
-    """列出某个分组下的样例文件名（升序）。"""
+    """列出某个分组下的样例文件名（升序）。
+
+    NEU 分组若存在 ``order.json``（按类别表现 + 置信度排好的呈现顺序），
+    按该顺序返回；未列出的文件仍按文件名升序补在后面。
+    """
     if group not in GROUP_DIRS:
         raise ValueError(f"未知的数据集分组：{group}")
     directory = GROUP_DIRS[group]
     if not directory.exists():
         return []
-    return sorted(
+    names = sorted(
         path.name
         for path in directory.iterdir()
         if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
     )
+    if group == NEU and NEU_ORDER_FILE.is_file():
+        try:
+            preferred = json.loads(NEU_ORDER_FILE.read_text(encoding="utf-8"))
+            seen = set(names)
+            ordered = [name for name in preferred if name in seen]
+            ordered.extend(name for name in names if name not in set(ordered))
+            return ordered
+        except (ValueError, OSError):
+            pass
+    return names
 
 
 def all_samples() -> dict[str, list[str]]:
