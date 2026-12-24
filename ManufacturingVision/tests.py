@@ -128,7 +128,9 @@ class SlicedDetectorTests(SimpleTestCase):
             [], [mock.Mock(boxes=[box], names=names)], [],
         ]
         with mock.patch.object(services_detector, "_get_model", return_value=model):
-            result = services_detector.detect_defects(image, {"tiled": True})
+            # Pin imgsz so the tiling threshold does not depend on the default
+            # resolution (800 px only exceeds 2 * 320, not 2 * 640).
+            result = services_detector.detect_defects(image, {"tiled": True, "imgsz": 320})
         self.assertEqual(result["tile_count"], 3)
         self.assertEqual(model.predict.call_args_list[0].kwargs["conf"], 0.25)
         self.assertTrue(all(call.kwargs["conf"] == 0.4 for call in model.predict.call_args_list[1:]))
