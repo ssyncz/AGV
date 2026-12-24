@@ -2,15 +2,18 @@
 
 import warnings
 from itertools import product
+from threading import Lock
 
 import numpy as np
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import adfuller
+from threadpoolctl import threadpool_limits
 
 
 ALPHA = 0.05
 MAX_DIFFERENCES = 2
+_blas_lock = Lock()
 
 
 def _stationary_series(values):
@@ -67,6 +70,16 @@ def _white_noise_forecast(values, stable, d, horizon):
 
 
 def _arima_orders(nobs, d, period):
+    if nobs >= 500:
+        # Long series: a full 21-candidate SARIMAX grid takes seconds per fit.
+        # Keep the usual p,q <= 1 candidates plus one seasonal ARMA(1,1) form,
+        # which keeps the search representative (8 candidates instead of 21).
+        for p, q in product(range(2), repeat=2):
+            yield (p, d, q), (0, 0, 0, 0)
+        if 1 < period <= 12 and nobs >= 3 * period:
+            for p, q in product(range(2), repeat=2):
+                yield (p, d, q), (1, 0, 1, period)
+        return
     max_order = 2 if nobs >= 80 else 1
     for p, q in product(range(max_order + 1), repeat=2):
         yield (p, d, q), (0, 0, 0, 0)
@@ -78,8 +91,22 @@ def _arima_orders(nobs, d, period):
                 yield (p, d, q), (seasonal_p, 0, seasonal_q, period)
 
 
-def fit_arima(values, horizon, period):
-    """Return original-scale forecasts, selected orders and training diagnostics."""
+def fit_arima(values, horizon, period, fixed_params=None):
+    """Return original-scale forecasts, selected orders and training diagnostics.
+
+    ``fixed_params`` (an ``{"order": ..., "seasonal_order": ...}`` dict from a
+    previous fit) skips the order search and fits only that candidate. This keeps
+    rolling-origin folds cheap: the order is selected once and reused instead of
+    re-running every SARIMAX candidate on each fold.
+    """
+    # These state-space fits use small matrices. Starting a full BLAS thread
+    # team for their operations costs more than running them on one thread.
+    # The limit affects the process, so concurrent fits must restore it in order.
+    with _blas_lock, threadpool_limits(limits=1, user_api="blas"):
+        return _fit_arima(values, horizon, period, fixed_params)
+
+
+def _fit_arima(values, horizon, period, fixed_params=None):
     if not np.all(np.isfinite(values)):
         raise ValueError("ARIMA 要求刀具订单序列全部为有限数值。")
 
@@ -105,29 +132,43 @@ def fit_arima(values, horizon, period):
             params = {"order": [0, d, 0], "seasonal_order": [0, 0, 0, 0]}
             forecast = _white_noise_forecast(values, stable, d, horizon)
         else:
-            best = None
-            for order, seasonal_order in _arima_orders(len(stable), d, period):
-                diagnostics["candidates_tried"] += 1
-                try:
-                    fitted = SARIMAX(
-                        values, order=order, seasonal_order=seasonal_order,
-                        trend="c" if d == 0 else "n",
-                    ).fit(disp=False, maxiter=60, cov_type="none")
-                    if not fitted.mle_retvals.get("converged") or not np.isfinite(fitted.aic):
+            def _search(orders):
+                found = None
+                for order, seasonal_order in orders:
+                    diagnostics["candidates_tried"] += 1
+                    try:
+                        fitted = SARIMAX(
+                            values, order=order, seasonal_order=seasonal_order,
+                            trend="c" if d == 0 else "n",
+                        ).fit(disp=False, maxiter=100, cov_type="none")
+                        if not fitted.mle_retvals.get("converged") or not np.isfinite(fitted.aic):
+                            continue
+                        burn = max(fitted.loglikelihood_burn, fitted.nobs_diffuse)
+                        innovations = fitted.filter_results.standardized_forecasts_error[0, burn:]
+                        model_df = order[0] + order[2] + seasonal_order[0] + seasonal_order[2]
+                        residual_test = _ljung_box(innovations, period, model_df)
+                        passed = residual_test["status"] == "not_rejected"
+                        diagnostics["candidates_passed"] += int(passed)
+                        rank = (not passed, float(fitted.aic))
+                        if found is None or rank < found[0]:
+                            prediction = np.asarray(fitted.forecast(steps=horizon), dtype=float)
+                            if len(prediction) == horizon and np.all(np.isfinite(prediction)):
+                                found = (rank, order, seasonal_order, residual_test, prediction)
+                    except (ValueError, RuntimeError, np.linalg.LinAlgError):
                         continue
-                    burn = max(fitted.loglikelihood_burn, fitted.nobs_diffuse)
-                    innovations = fitted.filter_results.standardized_forecasts_error[0, burn:]
-                    model_df = order[0] + order[2] + seasonal_order[0] + seasonal_order[2]
-                    residual_test = _ljung_box(innovations, period, model_df)
-                    passed = residual_test["status"] == "not_rejected"
-                    diagnostics["candidates_passed"] += int(passed)
-                    rank = (not passed, float(fitted.aic))
-                    if best is None or rank < best[0]:
-                        prediction = np.asarray(fitted.forecast(steps=horizon), dtype=float)
-                        if len(prediction) == horizon and np.all(np.isfinite(prediction)):
-                            best = (rank, order, seasonal_order, residual_test, prediction)
-                except (ValueError, RuntimeError, np.linalg.LinAlgError):
-                    continue
+                return found
+
+            best = None
+            if fixed_params is not None:
+                fixed_order = tuple(int(v) for v in fixed_params.get("order", (0, 0, 0)))
+                fixed_seasonal = tuple(
+                    int(v) for v in fixed_params.get("seasonal_order", (0, 0, 0, 0))
+                )
+                # Only reuse an order that matches the differencing chosen above.
+                if fixed_order[1] == d:
+                    best = _search([(fixed_order, fixed_seasonal)])
+            if best is None:
+                best = _search(_arima_orders(len(stable), d, period))
             if best is None:
                 raise ValueError("所有 ARIMA 候选均未收敛或无法生成有效预测。")
             rank, order, seasonal_order, residual_test, forecast = best

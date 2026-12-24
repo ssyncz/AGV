@@ -72,13 +72,16 @@ class ArimaWorkflowTests(SimpleTestCase):
         values = np.arange(60, dtype=float)
         dates = pd.date_range("2025-01-31", periods=len(values), freq=pd.offsets.MonthEnd())
 
-        def fit(train, horizon, period):
+        def fit(train, horizon, period, fixed_params=None):
             return np.repeat(train[-1], horizon), {"order": [0, 1, 0]}, {"status": "white_noise"}
 
         with patch("DemandForecast.services.fit_arima", side_effect=fit) as predict:
             metrics, _, future_dates, _ = _evaluate_arima(values, dates, 2, 4, 12)
 
         self.assertEqual([len(call.args[0]) for call in predict.call_args_list], [54, 56, 58, 60])
+        # The order is searched on the first window, then reused (fixed_params).
+        self.assertIsNone(predict.call_args_list[0].kwargs.get("fixed_params"))
+        self.assertTrue(all(call.kwargs.get("fixed_params") for call in predict.call_args_list[1:]))
         self.assertEqual(len(metrics["fold_metrics"]), 3)
         self.assertTrue(np.all(future_dates.is_month_end))
 
@@ -90,6 +93,8 @@ class ArimaWorkflowTests(SimpleTestCase):
 
         with (
             patch("DemandForecast.services.ALL_MODELS", ("arima", "moving_average")),
+            patch("DemandForecast.services._FORECAST_USE_PROCESSES", False),
+            patch.dict("DemandForecast.services._FORECAST_CACHE", {}, clear=True),
             patch("DemandForecast.services._evaluate_arima", return_value=(metrics, np.ones(2), future, 7)),
         ):
             result = forecast_demand(history, horizon=2)

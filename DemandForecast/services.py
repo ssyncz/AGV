@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import multiprocessing
+import threading
 import warnings
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from math import sqrt
 from pathlib import Path
 from typing import Iterable
@@ -32,11 +37,25 @@ LIGHTGBM_PARAM_CANDIDATES = (
     (700, 0.04, 31),
     (250, 0.04, 31),
     (400, 0.03, 31),
-    (900, 0.02, 31),
     (500, 0.06, 15),
-    (350, 0.08, 15),
     (600, 0.04, 15),
 )
+
+# Small in-process cache: the same series/horizon/model is requested repeatedly
+# from the forecast page, and long series take seconds to backtest.
+_FORECAST_CACHE: dict[str, dict] = {}
+_FORECAST_CACHE_LOCK = threading.Lock()
+_FORECAST_CACHE_MAX = 16
+# Tests patch this off so in-process mocks reach the model evaluators.
+_FORECAST_USE_PROCESSES = True
+
+
+def _forecast_cache_key(values: np.ndarray, dates: pd.DatetimeIndex, horizon: int, model: str) -> str:
+    digest = hashlib.sha1()
+    digest.update(np.ascontiguousarray(values, dtype=np.float64).tobytes())
+    digest.update(dates.asi8.tobytes())
+    digest.update(f"|{horizon}|{model}|{BACKTEST_FOLDS}|{MIN_TRAIN_POINTS}".encode())
+    return digest.hexdigest()
 
 
 class DemandForecastError(ValueError):
@@ -338,6 +357,25 @@ def _lightgbm_vector(
     return feats
 
 
+@lru_cache(maxsize=16)
+def _lightgbm_design(values_bytes: bytes, dates_ns_bytes: bytes, frequency: str, period: int):
+    """Build the holiday/lag feature matrix once per (history, frequency, period).
+
+    Every candidate parameter set for the same rolling-origin start reuses this
+    matrix; rebuilding ~1.7k feature rows 42 times was a sizable part of the
+    LightGBM backtest cost.
+    """
+    values = np.frombuffer(values_bytes, dtype=np.float64).copy()
+    dates = pd.DatetimeIndex(np.frombuffer(dates_ns_bytes, dtype="int64").copy())
+    start = min(365, max(0, len(values) // 3))
+    if len(values) - start < 60:
+        raise ValueError("LightGBM 可用训练样本不足 60 条")
+    X = np.asarray([
+        _lightgbm_vector(values[:i], dates[i], frequency, period) for i in range(start, len(values))
+    ], float)
+    return X, values[start:].copy()
+
+
 def _lightgbm_forecast(
     values: np.ndarray,
     horizon: int,
@@ -349,20 +387,13 @@ def _lightgbm_forecast(
     """LightGBM 递推多步预测，每预测一期就将预测值并入历史。"""
     import lightgbm as lgb
 
-    values = np.asarray(values, dtype=float)
+    values = np.ascontiguousarray(values, dtype=np.float64)
     if dates is None:
         dates = pd.date_range("2000-01-01", periods=len(values), freq="D")
     dates = pd.DatetimeIndex(dates)
     frequency, inferred_period, _ = _infer_frequency(pd.DataFrame({"date": dates}))
     period = seasonal_period or inferred_period
-    start = min(365, max(0, len(values) // 3))
-    if len(values) - start < 60:
-        raise ValueError("LightGBM 可用训练样本不足 60 条")
-
-    X = np.asarray([
-        _lightgbm_vector(values[:i], dates[i], frequency, period) for i in range(start, len(values))
-    ], float)
-    y = values[start:]
+    X, y = _lightgbm_design(values.tobytes(), dates.asi8.tobytes(), frequency, period)
     model_params = {
         "n_estimators": 700,
         "learning_rate": 0.04,
@@ -436,18 +467,14 @@ def _model_parameter_candidates(
             seasonals.append("mul")
         if value_count < 2 * period:
             seasonals = [None]
+        # Damped-trend fits rarely win on the short seasonal windows used here,
+        # so keep only the undamped variants (cuts 15 candidates down to 9).
         candidates = []
         for trend in trends:
             for seasonal in seasonals:
-                damped_options = (False, True) if trend else (False,)
-                for damped_trend in damped_options:
-                    candidates.append(
-                        {
-                            "trend": trend,
-                            "seasonal": seasonal,
-                            "damped_trend": damped_trend,
-                        }
-                    )
+                candidates.append(
+                    {"trend": trend, "seasonal": seasonal, "damped_trend": False}
+                )
         return candidates
 
     if model_name == "lightgbm":
@@ -676,9 +703,18 @@ def _evaluate_arima(values, dates, validation_horizon, horizon, period):
     start = len(values) - BACKTEST_FOLDS * validation_horizon
     predictions = []
     fold_metrics = []
+    # Select the ARIMA order once on the first training window, then reuse it for
+    # the remaining folds and the final forecast (rolling-origin with fixed
+    # hyperparameters). Re-searching 21 SARIMAX orders on every fold dominated the
+    # long-series runtime.
+    selected_params = None
     for index in range(start, len(values), validation_horizon):
         end = index + validation_horizon
-        prediction, params, diagnostics = fit_arima(values[:index], validation_horizon, period)
+        prediction, params, diagnostics = fit_arima(
+            values[:index], validation_horizon, period, fixed_params=selected_params,
+        )
+        if selected_params is None:
+            selected_params = params
         predictions.append(prediction)
         fold_metrics.append({
             "start": dates[index].date().isoformat(),
@@ -688,7 +724,9 @@ def _evaluate_arima(values, dates, validation_horizon, horizon, period):
             **_metrics(values[index:end], prediction),
         })
 
-    prediction, params, diagnostics = fit_arima(values, horizon, period)
+    prediction, params, diagnostics = fit_arima(
+        values, horizon, period, fixed_params=selected_params,
+    )
     diagnostics["frequency"] = frequency
     future_dates = pd.date_range(start=dates[-1] + offset, periods=horizon, freq=offset)
     metrics = {
@@ -700,6 +738,23 @@ def _evaluate_arima(values, dates, validation_horizon, horizon, period):
         "diagnostics": diagnostics,
     }
     return metrics, prediction, future_dates, period
+
+
+def _evaluate_candidate(payload):
+    """Evaluate one model family (module-level so it can run in a spawn worker)."""
+    (
+        name, values, dates, validation_horizon, horizon,
+        frequency, seasonal_period, ma_window,
+    ) = payload
+    try:
+        if name == "arima":
+            result = _evaluate_arima(values, dates, validation_horizon, horizon, seasonal_period)
+            return name, result[0], result
+        return name, _evaluate_model(
+            name, values, dates, validation_horizon, frequency, seasonal_period, ma_window,
+        ), None
+    except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+        return name, {"mae": None, "rmse": None, "mape": None, "error": str(exc)}, None
 
 
 def forecast_demand(
@@ -725,6 +780,11 @@ def forecast_demand(
 
     values = frame["order_count"].to_numpy(dtype=float)
     dates = pd.DatetimeIndex(frame["date"])
+    cache_key = _forecast_cache_key(values, dates, horizon, model)
+    with _FORECAST_CACHE_LOCK:
+        cached = _FORECAST_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     validation_horizon = min(horizon, (len(values) - MIN_TRAIN_POINTS) // (2 * BACKTEST_FOLDS))
     first_train_count = len(values) - 2 * BACKTEST_FOLDS * validation_horizon
     frequency, seasonal_period, ma_window = _infer_frequency(frame.iloc[:first_train_count])
@@ -734,17 +794,29 @@ def forecast_demand(
 
     candidates = {}
     arima_result = None
-    for candidate in candidate_models:
+
+    payload = [
+        (name, values, dates, validation_horizon, horizon, frequency, seasonal_period, ma_window)
+        for name in candidate_models
+    ]
+    # The four model families are independent. Run them in separate processes so a
+    # long series waits for the slowest family instead of their sum; Python's GIL
+    # keeps threads from helping here. Fall back to inline evaluation if process
+    # creation is unavailable (e.g. a restricted deployment environment).
+    if len(payload) > 1 and _FORECAST_USE_PROCESSES:
         try:
-            if candidate == "arima":
-                arima_result = _evaluate_arima(values, dates, validation_horizon, horizon, seasonal_period)
-                candidates[candidate] = arima_result[0]
-            else:
-                candidates[candidate] = _evaluate_model(
-                    candidate, values, dates, validation_horizon, frequency, seasonal_period, ma_window,
-                )
-        except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
-            candidates[candidate] = {"mae": None, "rmse": None, "mape": None, "error": str(exc)}
+            with ProcessPoolExecutor(
+                max_workers=len(payload), mp_context=multiprocessing.get_context("spawn"),
+            ) as pool:
+                results = list(pool.map(_evaluate_candidate, payload))
+        except Exception:  # noqa: BLE001
+            results = [_evaluate_candidate(item) for item in payload]
+    else:
+        results = [_evaluate_candidate(item) for item in payload]
+    for name, metrics, arima_data in results:
+        candidates[name] = metrics
+        if arima_data is not None:
+            arima_result = arima_data
 
     eligible = []
     for name, metrics in candidates.items():
@@ -788,7 +860,7 @@ def forecast_demand(
     ]
     selected_metrics = candidates[selected_model]
 
-    return {
+    result = {
         "selected_model": selected_model,
         "selected_model_label": MODEL_LABELS[selected_model],
         "model_requested": model,
@@ -813,3 +885,8 @@ def forecast_demand(
         "forecast": forecast_payload,
         "aggregation": dict(_meta),
     }
+    with _FORECAST_CACHE_LOCK:
+        if len(_FORECAST_CACHE) >= _FORECAST_CACHE_MAX:
+            _FORECAST_CACHE.pop(next(iter(_FORECAST_CACHE)))
+        _FORECAST_CACHE[cache_key] = result
+    return result
