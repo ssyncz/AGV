@@ -110,24 +110,6 @@ const resultSignature = computed(() => {
   return `${r.task_type}-${r.record_id ?? ''}-${r.elapsed_ms ?? ''}-${r.count ?? ''}`
 })
 
-const bboxObjects = computed(() => {
-  const r = result.value
-  if (!r || !Array.isArray(r.objects) || !r.width || !r.height) return []
-  return r.objects.filter((item) => Array.isArray(item.bbox) && item.bbox.length === 4)
-})
-
-function bboxStyle(item, index) {
-  const r = result.value
-  const [x, y, w, h] = item.bbox
-  return {
-    left: `${(x / r.width) * 100}%`,
-    top: `${(y / r.height) * 100}%`,
-    width: `${(w / r.width) * 100}%`,
-    height: `${(h / r.height) * 100}%`,
-    '--delay': `${index * 120}ms`,
-  }
-}
-
 const linkableWorkOrders = computed(() => workOrders.value.filter((item) => !['completed', 'cancelled'].includes(item.status)))
 const filteredRecords = computed(() => records.value.filter((record) =>
   !recordStatusFilter.value || record.quality_result === recordStatusFilter.value))
@@ -491,19 +473,9 @@ onMounted(() => {
             </div>
             <div class="vision-compare">
               <figure class="vision-figure">
-                <figcaption class="cell-sub">输入图像<template v-if="bboxObjects.length">（检出 {{ bboxObjects.length }} 处）</template></figcaption>
+                <figcaption class="cell-sub">输入图像</figcaption>
                 <div v-if="resultInputUrl" class="vision-overlay">
                   <img class="vision-preview" :src="resultInputUrl" alt="输入图像" />
-                  <TransitionGroup name="bbox" tag="div" class="bbox-layer">
-                    <div
-                      v-for="(item, index) in bboxObjects"
-                      :key="`${resultSignature}-${index}`"
-                      class="bbox"
-                      :style="bboxStyle(item, index)"
-                    >
-                      <span class="bbox-tag">{{ item.label }} {{ Math.round((item.confidence || 0) * 100) }}%</span>
-                    </div>
-                  </TransitionGroup>
                 </div>
                 <div v-else class="vision-placeholder">未选择图片</div>
               </figure>
@@ -726,54 +698,12 @@ onMounted(() => {
   .vision-config-stage .form-grid { grid-template-columns: 1fr; }
 }
 
-/* ---- ⑪ 检测框逐个弹出 ---- */
+/* ---- ⑪ 裂纹掩膜扩散 ---- */
 .vision-overlay {
   position: relative;
   display: inline-block;
   width: 100%;
 }
-.bbox-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.bbox {
-  position: absolute;
-  border: 2px solid var(--red);
-  border-radius: 4px;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 35%, transparent),
-              0 0 12px color-mix(in srgb, var(--red) 30%, transparent);
-  transform-origin: center;
-  animation-delay: var(--delay, 0ms);
-}
-.bbox-tag {
-  position: absolute;
-  top: -1.45em;
-  left: -2px;
-  padding: 1px 5px;
-  border-radius: 3px 3px 3px 0;
-  background: var(--red);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-}
-.bbox-enter-active {
-  animation: bbox-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
-  animation-delay: var(--delay, 0ms);
-}
-.bbox-leave-active {
-  transition: opacity 120ms ease;
-}
-.bbox-leave-to {
-  opacity: 0;
-}
-@keyframes bbox-pop {
-  0%   { opacity: 0; transform: scale(0.55); }
-  100% { opacity: 1; transform: scale(1); }
-}
-
-/* ---- ⑫ 裂纹掩膜扩散 ---- */
 .mask-reveal {
   animation: mask-spread 620ms ease-out both;
   will-change: clip-path;
@@ -784,7 +714,6 @@ onMounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bbox-enter-active,
   .mask-reveal { animation: none; }
 }
 </style>
