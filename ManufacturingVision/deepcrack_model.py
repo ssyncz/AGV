@@ -137,12 +137,13 @@ class CrackSegmenter:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
         self.net = DeepCrackNet(3, num_classes, base_filters, norm).to(self.device)
+        self.weights_path = None
         if weights_path is not None:
             self.load_weights(weights_path)
         self.net.eval()
 
     def load_weights(self, weights_path: Union[str, os.PathLike]) -> None:
-        state = torch.load(weights_path, map_location=self.device)
+        state = torch.load(weights_path, map_location=self.device, weights_only=True)
         if isinstance(state, dict):
             if "state_dict" in state:
                 state = state["state_dict"]
@@ -152,16 +153,8 @@ class CrackSegmenter:
                 key[7:] if key.startswith("module.") else key: value
                 for key, value in state.items()
             }
-        try:
-            self.net.load_state_dict(state)
-        except RuntimeError:
-            # Checkpoints saved by older PyTorch may lack BatchNorm
-            # num_batches_tracked counters.
-            result = self.net.load_state_dict(state, strict=False)
-            print(
-                "warning: weights loaded non-strictly "
-                f"(missing={len(result.missing_keys)}, unexpected={len(result.unexpected_keys)})"
-            )
+        self.net.load_state_dict(state)
+        self.weights_path = os.fspath(weights_path)
 
     @torch.no_grad()
     def predict(self, image) -> np.ndarray:

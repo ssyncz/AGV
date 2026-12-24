@@ -2,7 +2,7 @@
 import InkMetric from '../components/InkMetric.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import InkEmptyState from '../components/InkEmptyState.vue'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 
@@ -14,6 +14,10 @@ const MODES = [
   { key: 'crack', label: '表面裂纹检测', groups: ['crack', 'free'] },
   { key: 'defect', label: '缺陷检测（定位 + 分类）', groups: ['neu', 'crack', 'free', 'workpiece'], requires: 'detector' },
 ]
+const DATASET_LABELS = {
+  crack: 'MT_Crack 有裂纹', free: 'MT_Free 无缺陷',
+  neu: 'NEU 六类缺陷', workpiece: '合成工件',
+}
 const SHAPE_LABELS = {
   circle: '圆形', triangle: '三角形', square: '正方形',
   rectangle: '矩形', hexagon: '六边形', unknown: '未识别',
@@ -21,13 +25,10 @@ const SHAPE_LABELS = {
 
 const subTab = ref('detect')
 const mode = ref('crack')
-const sourceKind = ref('dataset')
 const sampleGroup = ref('crack')
 const sampleName = ref('')
-const file = ref(null)
-const objectUrl = ref('')
 
-const samples = ref({ crack: [], free: [], workpiece: [] })
+const samples = ref(null)
 const datasetSummary = ref({})
 const overview = ref({})
 const algoStatus = ref(null)
@@ -44,7 +45,7 @@ const error = ref('')
 const result = ref(null)
 const resultPage = computed(() => route.query.step === 'result')
 
-const crackAlgorithm = ref('frangi')
+const crackAlgorithm = ref('deepcrack')
 const deepcrackParams = ref({ algorithm: 'deepcrack', threshold: 0.84, min_area: 8, min_coverage: 0.0002, max_side: 512 })
 const frangiParams = ref({
   algorithm: 'frangi',
@@ -70,7 +71,10 @@ const defectAvailable = computed(() => Boolean(algoStatus.value?.defect?.availab
 const defectAccuracy = computed(() => algoStatus.value?.defect?.test_accuracy)
 const defectAccuracyText = computed(() =>
   defectAccuracy.value ? `${(defectAccuracy.value * 100).toFixed(1)}%` : '未训练')
-const deepcrackAvailable = computed(() => Boolean(algoStatus.value?.deepcrack?.weights_found))
+const deepcrackAvailable = computed(() => Boolean(
+  algoStatus.value?.deepcrack?.torch && algoStatus.value?.deepcrack?.weights_found,
+))
+const deepcrackWeights = computed(() => result.value?.weights?.split(/[\\/]/).at(-1))
 const modeAvailable = (item) => !item.requires || Boolean(algoStatus.value?.[item.requires]?.available)
 const currentModeReady = computed(() => {
   if (!modeAvailable(currentMode.value)) return false
@@ -78,7 +82,7 @@ const currentModeReady = computed(() => {
   return true
 })
 const groups = computed(() => currentMode.value.groups)
-const activeSamples = computed(() => samples.value[sampleGroup.value] || [])
+const activeSamples = computed(() => samples.value?.[sampleGroup.value] || [])
 const activeParams = computed(() => {
   if (mode.value === 'defect') return detectorParams.value
   if (mode.value === 'crack') {
@@ -86,17 +90,18 @@ const activeParams = computed(() => {
   }
   return workpieceParams.value
 })
-const canRun = computed(() => currentModeReady.value
-  && (sourceKind.value === 'upload' ? !!file.value : !!sampleName.value))
+const canRun = computed(() => currentModeReady.value && activeSamples.value.includes(sampleName.value))
 const datasetCounts = computed(() => {
   const summary = datasetSummary.value || {}
   return `${summary.crack || 0} / ${summary.free || 0} / ${summary.workpiece || 0} / ${summary.neu || 0}`
 })
 const previewUrl = computed(() => {
-  if (sourceKind.value === 'upload') return objectUrl.value
-  if (!sampleName.value) return ''
+  if (!activeSamples.value.includes(sampleName.value)) return ''
   return api.visionSampleImageUrl(sampleGroup.value, sampleName.value)
 })
+const resultInputUrl = computed(() => result.value?.input_image_url || previewUrl.value)
+const missedLabeledCrack = computed(() =>
+  result.value?.sampleGroup === 'crack' && result.value.result === 'normal')
 const objects = computed(() => result.value?.objects || [])
 
 const resultSignature = computed(() => {
@@ -128,14 +133,10 @@ const filteredRecords = computed(() => records.value.filter((record) =>
   !recordStatusFilter.value || record.quality_result === recordStatusFilter.value))
 
 watch(mode, () => {
-  sampleGroup.value = groups.value[0]
-  sampleName.value = (samples.value[sampleGroup.value] || [])[0] || ''
-  result.value = null
-  error.value = ''
+  sampleGroup.value = groups.value.find((group) => samples.value?.[group]?.length) || groups.value[0]
+  resetForm()
 })
-watch(sampleGroup, (group) => {
-  sampleName.value = (samples.value[group] || [])[0] || ''
-})
+watch(sampleGroup, resetForm)
 
 function notify(message, type = 'success') {
   emit('notify', { message, type })
@@ -146,19 +147,8 @@ function formatTime(value) {
   return String(value).replace('T', ' ').slice(0, 19)
 }
 
-function onFileChange(event) {
-  const picked = event.target.files && event.target.files[0]
-  if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
-  file.value = picked || null
-  objectUrl.value = picked ? URL.createObjectURL(picked) : ''
-  result.value = null
-  error.value = ''
-}
-
 function resetForm() {
-  file.value = null
-  if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
-  objectUrl.value = ''
+  sampleName.value = activeSamples.value[0] || ''
   result.value = null
   error.value = ''
 }
@@ -172,7 +162,7 @@ async function loadSamples() {
       const first = groups.value.find((group) => (samples.value[group] || []).length)
       if (first) sampleGroup.value = first
     }
-    if (!sampleName.value) sampleName.value = activeSamples.value[0] || ''
+    if (!activeSamples.value.includes(sampleName.value)) sampleName.value = activeSamples.value[0] || ''
   } catch (err) {
     notify(`数据集样例加载失败：${err.message}`, 'error')
   }
@@ -219,29 +209,20 @@ async function loadWorkOrders() {
 }
 
 async function runDetect() {
-  if (!canRun.value) return notify('请先选择或上传一张图片', 'error')
+  if (running.value || !canRun.value) return
   running.value = true
   error.value = ''
   try {
-    const params = { ...activeParams.value }
-    let payload
-    if (sourceKind.value === 'upload') {
-      payload = new FormData()
-      payload.append('image', file.value)
-      payload.append('params', JSON.stringify(params))
-      if (selectedWorkOrderId.value) payload.append('work_order_id', String(selectedWorkOrderId.value))
-    } else {
-      payload = {
-        sample: `${sampleGroup.value}/${sampleName.value}`,
-        params,
-        work_order_id: selectedWorkOrderId.value || null,
-      }
+    const payload = {
+      sample: `${sampleGroup.value}/${sampleName.value}`,
+      params: { ...activeParams.value },
+      work_order_id: selectedWorkOrderId.value || null,
     }
     if (mode.value === 'defect') {
       result.value = await api.visionDetectDefect(payload)
     } else {
       result.value = mode.value === 'crack'
-        ? await api.visionCrack(payload)
+        ? { ...await api.visionCrack(payload), sampleGroup: sampleGroup.value }
         : await api.visionDetect(payload)
     }
     notify(result.value.work_order_no
@@ -289,9 +270,6 @@ onMounted(() => {
   loadWorkOrders()
 })
 
-onUnmounted(() => {
-  if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
-})
 </script>
 
 <template>
@@ -327,46 +305,52 @@ onUnmounted(() => {
             <div class="form-grid">
               <div class="field">
                 <label>检测任务</label>
-                <select v-model="mode" class="select">
+                <select v-model="mode" class="select" :disabled="running">
                   <option v-for="item in MODES" :key="item.key" :value="item.key"
                           :disabled="!modeAvailable(item)">
                     {{ item.label }}{{ modeAvailable(item) ? '' : '（权重未就绪）' }}
                   </option>
                 </select>
               </div>
-              <div class="field">
-                <label>图片来源</label>
-                <select v-model="sourceKind" class="select">
-                  <option value="dataset">内置数据集样例</option>
-                  <option value="upload">本地上传图片</option>
+              <div class="field vision-dataset-field">
+                <div id="vision-dataset-label" class="vision-field-label">图片数据集</div>
+                <div v-if="mode === 'crack'" class="vision-dataset-buttons" role="group" aria-labelledby="vision-dataset-label">
+                  <button v-for="group in groups" :key="group" type="button" class="btn"
+                          :class="{ 'btn-primary': sampleGroup === group }"
+                          :aria-pressed="sampleGroup === group" :disabled="running || !samples?.[group]?.length"
+                          @click="sampleGroup = group">
+                    {{ DATASET_LABELS[group] }}（{{ samples?.[group]?.length || 0 }}）
+                  </button>
+                </div>
+                <select v-else v-model="sampleGroup" class="select" aria-labelledby="vision-dataset-label" :disabled="running">
+                  <option v-for="group in groups" :key="group" :value="group" :disabled="!samples?.[group]?.length">
+                    {{ DATASET_LABELS[group] }}（{{ samples?.[group]?.length || 0 }}）
+                  </option>
                 </select>
               </div>
-              <div class="field full">
+              <div class="field">
+                <label for="vision-sample">样例图片</label>
+                <div class="vision-sample-picker">
+                  <select id="vision-sample" v-model="sampleName" class="select" :disabled="running || !activeSamples.length">
+                    <option v-if="!activeSamples.length" value="">{{ samples ? '暂无样例' : '正在加载样例…' }}</option>
+                    <option v-for="name in activeSamples" :key="name" :value="name">{{ name }}</option>
+                  </select>
+                  <img v-if="previewUrl" :src="previewUrl" class="vision-thumb" alt="所选样例预览" />
+                </div>
+              </div>
+              <div class="field vision-dataset-field">
                 <label>关联生产工单（可选）</label>
-                <select v-model="selectedWorkOrderId" class="select">
+                <select v-model="selectedWorkOrderId" class="select" :disabled="running">
                   <option value="">不关联工单，仅保存检测记录</option>
                   <option v-for="order in linkableWorkOrders" :key="order.id" :value="order.id">{{ order.order_no }} · {{ order.title }} · {{ order.status_display }}</option>
                 </select>
               </div>
-              <template v-if="sourceKind === 'dataset'">
-                <div class="field">
-                  <label>样例分组</label>
-                  <select v-model="sampleGroup" class="select">
-                    <option v-for="group in groups" :key="group" :value="group">
-                      {{ group === 'crack' ? 'MT_Crack 有裂纹' : group === 'free' ? 'MT_Free 无缺陷' : group === 'neu' ? 'NEU 六类缺陷' : '合成工件' }}（{{ (samples[group] || []).length }}）
-                    </option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>样例文件</label>
-                  <select v-model="sampleName" class="select">
-                    <option v-for="name in activeSamples" :key="name" :value="name">{{ name }}</option>
-                  </select>
-                </div>
-              </template>
-              <div v-else class="field full">
-                <label>上传图片（jpg / png）</label>
-                <input class="input" type="file" accept="image/*" @change="onFileChange" />
+              <div v-if="mode === 'crack'" class="field">
+                <label for="vision-crack-algorithm">裂纹算法</label>
+                <select id="vision-crack-algorithm" v-model="crackAlgorithm" class="select" :disabled="running">
+                  <option value="deepcrack">DeepCrack 监督分割</option>
+                  <option value="frangi">Frangi 传统方法</option>
+                </select>
               </div>
 
             </div>
@@ -380,15 +364,6 @@ onUnmounted(() => {
             </button>
             <div v-if="showParams" class="disclosure-body">
               <div class="form-grid single">
-              <template v-if="mode === 'crack'">
-                <div class="field">
-                  <label>裂纹算法</label>
-                  <select v-model="crackAlgorithm" class="select">
-                    <option value="frangi">Frangi 传统方法（推荐）</option>
-                    <option value="deepcrack">DeepCrack 监督分割（实验：需域内微调权重）</option>
-                  </select>
-                </div>
-              </template>
               <template v-if="mode === 'crack' && crackAlgorithm === 'deepcrack'">
                 <div class="field">
                   <label>分割阈值 threshold</label>
@@ -483,7 +458,8 @@ onUnmounted(() => {
             </div>
             <div v-if="mode === 'crack' && crackAlgorithm === 'deepcrack' && !deepcrackAvailable"
                  class="notice mt-12">
-              未找到 DeepCrack 权重（models/deepcrack.pth），本次请求将自动回退到 Frangi。
+              {{ algoStatus?.deepcrack?.torch ? '未找到 DeepCrack 权重。' : 'DeepCrack 运行环境未就绪。' }}
+              可选择 Frangi 继续检测。
             </div>
 
             <div class="toolbar-row mt-16">
@@ -493,8 +469,8 @@ onUnmounted(() => {
               <button class="btn" :disabled="running" @click="resetForm">重置</button>
             </div>
             <div v-if="error" class="notice mt-12">{{ error }}</div>
-            <div v-if="!activeSamples.length && sourceKind === 'dataset'" class="notice mt-12">
-              未发现内置样例。请先运行 <span class="mono">python manage.py generate_workpiece_dataset</span>，或改用本地上传。
+            <div v-if="samples && !activeSamples.length" class="notice mt-12">
+              当前数据集暂无样例。
             </div>
           </div>
         </section>
@@ -505,11 +481,19 @@ onUnmounted(() => {
             <span v-if="result" class="tag">{{ result.task_type === 'crack' ? '裂纹检测' : result.task_type === 'defect' ? '缺陷检测' : '工件识别' }}</span>
           </div>
           <div class="panel-body">
+            <div v-if="result.task_type === 'crack'" class="notice vision-verdict"
+                 :class="result.result === 'crack' || missedLabeledCrack ? 'error' : 'success'">
+              <strong v-if="missedLabeledCrack">样例标注有裂纹，本次模型漏检</strong>
+              <strong v-else>{{ result.result === 'crack' ? '检出裂纹' : '模型未检出裂纹' }}</strong>
+              <span v-if="result.fallback">（DeepCrack 不可用，已回退到 Frangi 传统方法）</span>
+              <span v-else-if="result.frangi_confirmed">（覆盖率接近门槛，经 Frangi 复核）</span>
+              <span v-else-if="result.result === 'crack' && !result.localized">（已触发裂纹判定，建议人工复核位置）</span>
+            </div>
             <div class="vision-compare">
               <figure class="vision-figure">
                 <figcaption class="cell-sub">输入图像<template v-if="bboxObjects.length">（检出 {{ bboxObjects.length }} 处）</template></figcaption>
-                <div v-if="previewUrl" class="vision-overlay">
-                  <img class="vision-preview" :src="previewUrl" alt="输入图像" />
+                <div v-if="resultInputUrl" class="vision-overlay">
+                  <img class="vision-preview" :src="resultInputUrl" alt="输入图像" />
                   <TransitionGroup name="bbox" tag="div" class="bbox-layer">
                     <div
                       v-for="(item, index) in bboxObjects"
@@ -524,7 +508,9 @@ onUnmounted(() => {
                 <div v-else class="vision-placeholder">未选择图片</div>
               </figure>
               <figure class="vision-figure">
-                <figcaption class="cell-sub">结果图像</figcaption>
+                <figcaption class="cell-sub">
+                  {{ result.task_type === 'crack' && result.algorithm === 'deepcrack' && result.localized ? '裂纹定位（红色半透明区域）' : '结果图像' }}
+                </figcaption>
                 <img
                   v-if="result && result.image_url"
                   :key="resultSignature"
@@ -539,17 +525,16 @@ onUnmounted(() => {
             </div>
 
             <template v-if="result && result.task_type === 'crack'">
-              <div class="notice mt-16" :class="result.result === 'crack' ? 'error' : 'success'">
-                <strong>{{ result.result === 'crack' ? '判定：检出裂纹' : '判定：未见裂纹' }}</strong>
-                <span v-if="result.fallback">（DeepCrack 不可用，已回退到 Frangi 传统方法）</span>
-                <span v-else-if="result.result === 'crack' && !result.localized">（置信分超过阈值但未定位到裂纹区域，建议人工复核）</span>
-              </div>
               <div class="grid metric-grid mt-16">
-                <InkMetric class="optimization-metric" label="判定结果" icon="blade" :tone="result.result === 'crack' ? 'red' : 'green'"><strong>{{ result.result === 'crack' ? 'crack' : 'normal' }}</strong></InkMetric>
-                <InkMetric class="optimization-metric" label="算法" :icon="result.algorithm === 'deepcrack' ? 'dart' : 'lens'" :tone="result.algorithm === 'deepcrack' ? 'violet' : 'indigo'"><strong>{{ result.algorithm === 'deepcrack' ? 'DeepCrack' : 'Frangi' }}</strong></InkMetric>
+                <InkMetric class="optimization-metric" label="算法" :icon="result.algorithm === 'deepcrack' ? 'dart' : 'lens'" :tone="result.algorithm === 'deepcrack' ? 'violet' : 'indigo'">
+                  <strong>{{ result.algorithm === 'deepcrack' ? 'DeepCrack' : 'Frangi' }}</strong>
+                  <small v-if="deepcrackWeights">{{ deepcrackWeights }}</small>
+                </InkMetric>
                 <InkMetric class="optimization-metric" label="裂纹区域数" icon="blade" tone="jade"><strong>{{ result.count }}</strong></InkMetric>
                 <InkMetric class="optimization-metric" label="置信分" icon="lens" tone="violet"><strong>{{ result.score }}</strong></InkMetric>
-                <InkMetric v-if="result.algorithm === 'deepcrack'" class="optimization-metric" label="裂纹覆盖率" icon="compass" tone="jade"><strong>{{ result.coverage ?? '--' }}</strong></InkMetric>
+                <InkMetric v-if="result.algorithm === 'deepcrack'" class="optimization-metric" label="高置信裂纹像素占比" icon="compass" tone="jade">
+                  <strong>{{ Number.isFinite(result.coverage) ? `${(result.coverage * 100).toFixed(3)}%` : '--' }}</strong>
+                </InkMetric>
                 <InkMetric v-if="result.algorithm === 'deepcrack'" class="optimization-metric" label="最大概率" icon="dart" tone="gold"><strong>{{ result.max_prob ?? '--' }}</strong></InkMetric>
                 <InkMetric v-else class="optimization-metric" label="最大脊响应" icon="compass" tone="gold"><strong>{{ result.max_response ?? '--' }}</strong></InkMetric>
                 <InkMetric class="optimization-metric" label="原图尺寸" icon="lens" tone="violet"><strong>{{ result.width }}×{{ result.height }}</strong></InkMetric>
@@ -702,6 +687,12 @@ onUnmounted(() => {
 .vision-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
 .vision-config-stage .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .vision-config-stage .form-grid .field.full { grid-column: 1 / -1; }
+.vision-dataset-field { grid-column: span 2; }
+.vision-field-label { color: var(--text-soft); font-weight: 600; }
+.vision-dataset-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.vision-sample-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.vision-sample-picker .vision-thumb { object-fit: contain; background: var(--track-bg-deep); }
+.vision-verdict { margin-bottom: 12px; }
 .vision-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .vision-figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .vision-preview {
@@ -729,6 +720,7 @@ onUnmounted(() => {
 .defect-bar-label { color: var(--text-soft); }
 @media (max-width: 980px) {
   .vision-config-stage .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vision-dataset-field { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
   .vision-config-stage .form-grid { grid-template-columns: 1fr; }

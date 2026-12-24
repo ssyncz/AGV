@@ -167,6 +167,10 @@ class CrackDetectView(APIView):
 
         analysis["algorithm"] = "frangi" if fallback else ("deepcrack" if use_deepcrack else "frangi")
         analysis["fallback"] = fallback
+        if analysis["algorithm"] == "deepcrack":
+            analysis["record_metrics"] = {
+                key: analysis[key] for key in ("weights", "coverage", "max_prob", "frangi_confirmed")
+            }
         try:
             quality_result = _resolve_quality_result(
                 request,
@@ -197,6 +201,8 @@ class CrackDetectView(APIView):
             "coverage": analysis.get("coverage"),
             "max_prob": analysis.get("max_prob"),
             "mean_prob": analysis.get("mean_prob"),
+            "weights": analysis.get("weights"),
+            "frangi_confirmed": analysis.get("frangi_confirmed", False),
             "boxes": analysis["boxes"],
             "image_url": record.result_image.url,
             "input_image_url": record.input_image.url,

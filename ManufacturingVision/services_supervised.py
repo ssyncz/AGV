@@ -16,6 +16,9 @@ DeepCrack 是**有监督**裂纹分割网络（VGG 编码器 + 多尺度侧输�
 from __future__ import annotations
 
 import os
+from math import ceil
+from pickle import UnpicklingError
+from threading import Lock
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEIGHT_CANDIDATES = (
@@ -40,8 +43,10 @@ DEEPCRACK_DEFAULTS = {
 }
 
 _model = None
-_weight_path = None
-_device = "cpu"
+_model_key = None
+_model_lock = Lock()
+_LOCALIZATION_THRESHOLD_MARGIN = 0.22
+_VERTICAL_EDGE_BAND = 16
 
 
 def torch_available() -> bool:
@@ -65,6 +70,7 @@ def status() -> dict:
         "torch": torch_available(),
         "weights": w,
         "weights_found": bool(w),
+        "loaded_weights": _model.weights_path if _model is not None else None,
         "dataset": _dataset_stat(),
         "train_command": "python scripts/train_deepcrack.py --epochs 200",
     }
@@ -81,25 +87,22 @@ def _dataset_stat() -> dict:
 
 def get_model(device: str = "cpu"):
     """懒加载 DeepCrack（有权重则加载）。"""
-    global _model, _weight_path, _device
-    if _model is not None and _device == device:
-        return _model
-    try:
-        from .deepcrack_model import CrackSegmenter
-    except Exception as exc:                       # noqa: BLE001
-        raise RuntimeError(f"DeepCrack 模型不可用：{type(exc).__name__}: {exc}") from exc
+    global _model, _model_key
+    with _model_lock:
+        weights = find_weights()
+        if weights is None:
+            raise RuntimeError("未找到 DeepCrack 权重，请检查 models/deepcrack.pth 和 runs/deepcrack/deepcrack.pth。")
+        try:
+            file_info = os.stat(weights)
+            key = (weights, file_info.st_size, file_info.st_mtime_ns, device)
+            if _model is None or _model_key != key:
+                from .deepcrack_model import CrackSegmenter
 
-    w = find_weights()
-    if w is None:
-        raise RuntimeError(
-            "未找到 DeepCrack 权重。先训练：\n"
-            "  python scripts/train_deepcrack.py --epochs 200\n"
-            "或把官方 pretrained_net_G.pth 放到 models/deepcrack.pth"
-        )
-    _model = CrackSegmenter(weights_path=w, device=device)
-    _weight_path = w
-    _device = device
-    return _model
+                _model = CrackSegmenter(weights_path=weights, device=device)
+                _model_key = key
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, UnpicklingError, EOFError) as exc:
+            raise RuntimeError(f"DeepCrack 权重加载失败（{os.path.basename(weights)}）：{exc}") from exc
+        return _model
 
 
 def supervised_available() -> bool:
@@ -133,6 +136,41 @@ def _merged_supervised(overrides) -> dict:
     return params
 
 
+def _localize_crack(rgb, model, prob, seeds, threshold, original_size):
+    import cv2
+    import numpy as np
+
+    # Recheck mirrored details, but retain only regions connected to a
+    # high-confidence component from the original prediction.
+    flipped = np.fliplr(model.predict(np.fliplr(rgb)))
+    localization_prob = np.maximum(prob, flipped)
+    if seeds[:_VERTICAL_EDGE_BAND].any() or seeds[-_VERTICAL_EDGE_BAND:].any():
+        # Top and bottom edges can suppress a faint continuation. Check the
+        # opposite orientation only when an existing seed is near either edge.
+        flipped_vertical = np.flipud(model.predict(np.flipud(rgb)))
+        localization_prob = np.maximum(localization_prob, flipped_vertical)
+    support_threshold = max(0.05, threshold - _LOCALIZATION_THRESHOLD_MARGIN)
+    support = (localization_prob >= support_threshold).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(support, connectivity=8)
+    keep = np.zeros(count, dtype=bool)
+    keep[labels[seeds]] = True
+    keep[0] = False
+    mask = keep[labels].astype(np.uint8) * 255
+
+    original_w, original_h = original_size
+    height, width = prob.shape
+    boxes = []
+    for x, y, box_w, box_h, _ in stats[keep]:
+        left = ceil(int(x) * original_w / width)
+        top = ceil(int(y) * original_h / height)
+        right = ceil(int(x + box_w) * original_w / width)
+        bottom = ceil(int(y + box_h) * original_h / height)
+        boxes.append([left, top, right - left, bottom - top])
+    if (width, height) != original_size:
+        mask = cv2.resize(mask, original_size, interpolation=cv2.INTER_NEAREST)
+    return mask, boxes
+
+
 def analyze_crack_supervised(image, params=None) -> dict:
     """用 DeepCrack 对 BGR 图像做裂纹分割，返回与 analyze_crack 对齐的结果。"""
     import time
@@ -161,35 +199,32 @@ def analyze_crack_supervised(image, params=None) -> dict:
     prob = np.asarray(model.predict(rgb), dtype=np.float32)
     threshold = float(resolved["threshold"])
     binary = (prob >= threshold).astype(np.uint8)
-    _total, _labels, stats, _centroids = cv2.connectedComponentsWithStats(binary, 8)
-    min_area = int(resolved["min_area"])
-    boxes = []
-    for index in range(1, _total):
-        x, y, box_w, box_h, area = stats[index]
-        if area < min_area:
-            continue
-        boxes.append([int(x), int(y), int(box_w), int(box_h)])
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    seed_components = stats[:, cv2.CC_STAT_AREA] >= int(resolved["min_area"])
+    seed_components[0] = False
+    has_seed = bool(seed_components.any())
 
     coverage = float(binary.mean())
     max_prob = float(prob.max()) if prob.size else 0.0
     mean_prob = float(prob.mean()) if prob.size else 0.0
-    is_crack = coverage >= float(resolved["min_coverage"]) and bool(boxes)
+    min_coverage = float(resolved["min_coverage"])
+    is_crack = has_seed and coverage >= min_coverage
+    frangi_confirmed = False
+    if has_seed and min_coverage / 2 <= coverage < min_coverage:
+        from .services import analyze_crack
 
-    mask = (binary * 255).astype(np.uint8)
-    if scale != 1.0:
-        mask = cv2.resize(mask, (original_w, original_h), interpolation=cv2.INTER_NEAREST)
-        boxes = [
-            [
-                int(round(x / scale)),
-                int(round(y / scale)),
-                int(round(box_w / scale)),
-                int(round(box_h / scale)),
-            ]
-            for x, y, box_w, box_h in boxes
-        ]
-    if not is_crack:
+        # Require a DeepCrack component and independent image-level evidence
+        # before accepting a sparse prediction.
+        frangi_confirmed = analyze_crack(image)["result"] == "crack"
+        is_crack = frangi_confirmed
+
+    if is_crack:
+        mask, boxes = _localize_crack(
+            rgb, model, prob, seed_components[labels], threshold, (original_w, original_h),
+        )
+    else:
+        mask = np.zeros((original_h, original_w), dtype=np.uint8)
         boxes = []
-        mask[:] = 0
 
     elapsed = (time.perf_counter() - started) * 1000.0
     return {
@@ -207,7 +242,8 @@ def analyze_crack_supervised(image, params=None) -> dict:
         "mean_prob": round(mean_prob, 4),
         "algorithm": "deepcrack",
         "model": "DeepCrack (supervised)",
-        "weights": _weight_path,
+        "weights": model.weights_path,
+        "frangi_confirmed": frangi_confirmed,
         "width": original_w,
         "height": original_h,
         "params": resolved,
@@ -216,7 +252,7 @@ def analyze_crack_supervised(image, params=None) -> dict:
 
 
 def annotate_crack_supervised(image, analysis: dict):
-    """在结果图上叠加裂纹掩膜、外接框与判定信息。"""
+    """用半透明颜色标出裂纹像素，保留底图纹理。"""
     import cv2
 
     canvas = image.copy()
@@ -224,40 +260,33 @@ def annotate_crack_supervised(image, analysis: dict):
     if mask is not None and mask.any():
         overlay = canvas.copy()
         overlay[mask > 0] = (0, 0, 255)
-        canvas = cv2.addWeighted(overlay, 0.45, canvas, 0.55, 0)
-        for x, y, box_w, box_h in analysis.get("boxes", []):
-            cv2.rectangle(canvas, (x, y), (x + box_w, y + box_h), (0, 0, 255), 2)
-
-    hit = analysis.get("result") == "crack"
-    coverage = analysis.get("coverage", 0.0)
-    text = f"DeepCrack {'crack' if hit else 'normal'} cov={coverage:.4f}"
-    color = (0, 0, 255) if hit else (46, 160, 67)
-    cv2.rectangle(canvas, (0, 0), (min(canvas.shape[1], 310), 28), color, -1)
-    cv2.putText(
-        canvas, text, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA
-    )
+        canvas = cv2.addWeighted(overlay, 0.30, canvas, 0.70, 0)
     return canvas
 
 
 def segment_crack(image, device: str = "cpu", threshold: float = 0.84) -> dict:
     """对单张图做裂纹分割，返回概率图统计 + 掩膜 + 判定。"""
+    import cv2
     import numpy as np
+    from PIL import Image
 
-    model = get_model(device=device)
-    prob = model.predict(image)
-    prob = np.asarray(prob, dtype=np.float32)
-    mask = (prob >= threshold).astype(np.uint8) * 255
-    coverage = float((prob >= threshold).mean())
+    if isinstance(image, (str, os.PathLike)):
+        with Image.open(image) as source:
+            rgb = np.asarray(source.convert("RGB"))
+    elif isinstance(image, Image.Image):
+        rgb = np.asarray(image.convert("RGB"))
+    else:
+        rgb = np.asarray(image)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_GRAY2BGR if rgb.ndim == 2 else cv2.COLOR_RGB2BGR)
+    analysis = analyze_crack_supervised(bgr, {"device": device, "threshold": threshold})
+
     return {
-        "model": "DeepCrack (supervised, VGG encoder + multi-scale side outputs)",
-        "weights": _weight_path,
-        "threshold": threshold,
-        "coverage": round(coverage, 5),
-        "max_prob": round(float(prob.max()), 4),
-        "mean_prob": round(float(prob.mean()), 4),
-        "result": "crack" if (coverage >= 0.002 or float(prob.max()) >= 0.90) else "normal",
-        "mask_png_bytes": _encode_mask(mask),
-        "shape": list(prob.shape),
+        **{key: analysis[key] for key in (
+            "model", "weights", "coverage", "max_prob", "mean_prob", "result", "frangi_confirmed",
+        )},
+        "threshold": analysis["params"]["threshold"],
+        "mask_png_bytes": _encode_mask(analysis["mask"]),
+        "shape": list(analysis["mask"].shape),
     }
 
 
