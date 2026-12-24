@@ -47,7 +47,7 @@ CLASS_COLORS = {
 DEFAULTS = {
     "conf": 0.25,
     "iou": 0.45,
-    "imgsz": 640,
+    "imgsz": 320,
     "max_det": 30,
     "device": "auto",
     "tiled": False,
@@ -84,7 +84,7 @@ def status() -> dict:
         "weights": weights,
         "classes": list(CLASS_NAMES),
         "class_labels": CLASS_LABELS_ZH,
-        "model": "YOLOv8n（NEU 六类缺陷，输入 640）",
+        "model": "YOLOv8n（NEU 六类缺陷，输入 320）",
     }
     return payload
 
