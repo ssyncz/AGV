@@ -434,8 +434,8 @@ async function runForecast() {
     scheduleResult.value = null
     planConfig.name = `刀具生产计划 #${result.value.record_id}`
     notify(`预测完成，采用 ${result.value.selected_model_label}`)
-    await loadOverview()
-    if (subTab.value === 'records') await loadRuns()
+    void loadOverview()
+    if (subTab.value === 'records') void loadRuns()
     await router.replace({ path: '/forecast', query: { step: 'result' } })
   } catch (err) {
     error.value = err.message
@@ -735,7 +735,7 @@ onUnmounted(() => {
                 {{ running ? '正在预测...' : '开始预测' }}
               </button>
               <span v-if="running && model === 'auto' && sourceKind === 'dataset' && selectedSeries?.points > 1000" role="status" class="muted small">
-                正在逐模型回测，长序列可能需要几分钟。
+                正在回测候选模型，长序列首次约 10~15 秒（相同数据会复用结果）。
               </span>
             </div>
             <div v-if="error" class="notice warning mt-12">{{ error }}</div>

@@ -456,23 +456,10 @@ def analyze_crack(image: np.ndarray, params=None) -> dict:
 
 
 def annotate_crack(image: np.ndarray, analysis: dict) -> np.ndarray:
-    """在结果图上绘制裂纹框与判定文字。"""
+    """用细框标出裂纹位置，判定文字由界面在图外展示。"""
     canvas = image.copy()
     for x, y, width, height in analysis["boxes"]:
-        cv2.rectangle(canvas, (x, y), (x + width, y + height), (0, 0, 255), 2)
-    hit = analysis["result"] == "crack"
-    score = analysis.get("score", 0)
-    if hit and analysis.get("localized"):
-        text = f"Crack x{analysis['count']} score={score:.2f}"
-    elif hit:
-        text = f"Crack (flag) score={score:.2f}"
-    else:
-        text = f"Normal score={score:.2f}"
-    color = (0, 0, 255) if hit else (46, 160, 67)
-    cv2.rectangle(canvas, (0, 0), (min(canvas.shape[1], 240), 28), color, -1)
-    cv2.putText(
-        canvas, text, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA
-    )
+        cv2.rectangle(canvas, (x - 2, y - 2), (x + width + 1, y + height + 1), (0, 0, 255), 1)
     return canvas
 
 

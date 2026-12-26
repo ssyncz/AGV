@@ -224,30 +224,71 @@ def detect_defects(image_bgr: np.ndarray, params: dict | None = None) -> dict:
     }
 
 
+def _cjk_font(size: int):
+    """首选系统中文字体；找不到就返回 None（退回英文标签）。"""
+    try:
+        from PIL import ImageFont
+    except Exception:  # noqa: BLE001
+        return None
+    for path in (
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\msyhbd.ttc",
+        r"C:\Windows\Fonts\simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ):
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:  # noqa: BLE001
+                continue
+    return None
+
+
 def annotate_defects(image_bgr: np.ndarray, analysis: dict) -> np.ndarray:
-    """把检测框和"类别 置信度"标签画到图上（顶部留一条信息栏）。"""
+    """把检测框和"中文类别 置信度"标签画到图上，不再加顶部英文信息栏。"""
     image = image_bgr.copy()
     height, width = image.shape[:2]
-    header = 30 if width >= 240 else 22
-    canvas = np.zeros((height + header, width, 3), dtype=np.uint8)
-    canvas[header:] = image
-    canvas[:header] = (18, 26, 22)
-    cv2.putText(
-        canvas, f"objects: {analysis['count']}", (8, header - 9),
-        cv2.FONT_HERSHEY_SIMPLEX, 0.55 if width >= 240 else 0.42, (245, 252, 248), 1, cv2.LINE_AA,
-    )
     thickness = max(1, int(round(max(width, height) / 320)))
+    items = []
     for item in analysis["objects"]:
         x, y, w, h = item["bbox"]
         color = CLASS_COLORS.get(item["class"], (200, 200, 200))
-        cv2.rectangle(canvas, (x, y + header), (x + w, y + h + header), color, thickness)
-        text = f"{item['class']} {item['confidence']:.2f}"
+        cv2.rectangle(image, (x, y), (x + w, y + h), color, thickness)
+        items.append((item, color))
+
+    font = _cjk_font(max(12, int(round(min(width, height) * 0.032))))
+    if font is not None:
+        try:
+            from PIL import Image, ImageDraw
+            pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            draw = ImageDraw.Draw(pil)
+            for item, color in items:
+                x, y, _w, _h = item["bbox"]
+                label = item.get("label") or CLASS_LABELS_ZH.get(item["class"], item["class"])
+                text = f"{label} {item['confidence'] * 100:.0f}%"
+                left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+                tw, th = right - left, bottom - top
+                ty = y - th - 8
+                if ty < 0:
+                    ty = min(max(0, height - th - 6), y + 2)
+                tx = max(0, min(x, width - tw - 8))
+                draw.rectangle([tx, ty, tx + tw + 8, ty + th + 6], fill=tuple(reversed(color)))
+                draw.text((tx + 4 - left, ty + 3 - top), text, font=font, fill=(16, 24, 20))
+            return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # cv2 的 Hershey 字体画不了中文，没有中文字体时退回英文标签。
+    for item, color in items:
+        x, y, _w, _h = item["bbox"]
+        text = f"{item['class']} {item['confidence'] * 100:.0f}%"
         scale = 0.42 if width >= 240 else 0.32
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
-        ty = max(header + 12, y + header - 4)
-        cv2.rectangle(canvas, (x, ty - th - 4), (x + tw + 6, ty), color, -1)
+        ty = y - th - 6 if y - th - 6 >= 0 else min(max(0, height - th - 6), y + 2)
+        cv2.rectangle(image, (x, ty), (x + tw + 6, ty + th + 4), color, -1)
         cv2.putText(
-            canvas, text, (x + 3, ty - 3),
+            image, text, (x + 3, ty + th),
             cv2.FONT_HERSHEY_SIMPLEX, scale, (16, 24, 20), 1, cv2.LINE_AA,
         )
-    return canvas
+    return image

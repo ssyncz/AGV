@@ -20,6 +20,7 @@ from .services import (
     _skeletonize_binary,
     analyze_crack,
     analyze_workpiece,
+    annotate_crack,
     refine_crack_mask,
 )
 from .services_defect import available as defect_available
@@ -28,7 +29,7 @@ from .services_defect_localization import (
     _should_join_collinear,
     locate_defect,
 )
-from .services_supervised import supervised_available
+from .services_supervised import analyze_crack_supervised, annotate_crack_supervised, supervised_available
 
 
 def _encode_png(image: np.ndarray) -> bytes:
@@ -36,6 +37,76 @@ def _encode_png(image: np.ndarray) -> bytes:
     if not success:  # pragma: no cover - 编码失败属异常
         raise RuntimeError("PNG 编码失败")
     return buffer.tobytes()
+
+
+class DeepCrackDecisionTests(SimpleTestCase):
+    def test_localization_extends_seed_without_marking_isolated_responses(self):
+        image = np.full((80, 80, 3), 100, dtype=np.uint8)
+        probability = np.zeros(image.shape[:2], dtype=np.float32)
+        probability[2:12, 15] = 0.95
+        probability[20:30, 15] = 0.95
+        flipped = np.zeros_like(probability)
+        flipped[12:20, 64] = 0.7
+        flipped[3:14, 24] = 0.95
+        flipped_vertical = np.zeros_like(probability)
+        flipped_vertical[78, 15] = 0.7
+        flipped_vertical[70:75, 60] = 0.95
+        predictor = SimpleNamespace(
+            predict=mock.Mock(side_effect=[probability, flipped, flipped_vertical]),
+            weights_path="test.pth",
+        )
+
+        with mock.patch("ManufacturingVision.services_supervised.get_model", return_value=predictor):
+            result = analyze_crack_supervised(image)
+
+        self.assertEqual(result["result"], "crack")
+        self.assertEqual(result["boxes"], [[15, 1, 1, 29]])
+        self.assertTrue(np.all(result["mask"][1:30, 15] == 255))
+        self.assertFalse(result["mask"][:, 55].any())
+        self.assertFalse(result["mask"][:, 60].any())
+        annotated = annotate_crack_supervised(image, result)
+        np.testing.assert_array_equal(annotated[0], image[0])
+        np.testing.assert_array_equal(annotated[:, 55], image[:, 55])
+        self.assertGreater(annotated[5, 15, 2], image[5, 15, 2])
+        self.assertGreater(annotated[5, 15, 0], 0)
+
+    def test_frangi_annotations_leave_the_top_and_crack_pixels_visible(self):
+        image = np.full((60, 100, 3), 80, dtype=np.uint8)
+        annotated = annotate_crack(image, {"boxes": [[12, 1, 4, 15]]})
+
+        np.testing.assert_array_equal(annotated[0, 40:], image[0, 40:])
+        np.testing.assert_array_equal(annotated[1:16, 12:16], image[1:16, 12:16])
+        self.assertFalse(np.array_equal(annotated, image))
+
+    def test_sparse_deepcrack_component_requires_frangi_confirmation(self):
+        image = np.zeros((400, 400, 3), dtype=np.uint8)
+        probability = np.zeros(image.shape[:2], dtype=np.float32)
+        probability[100:120, 50] = 0.9
+        predictor = SimpleNamespace(predict=lambda _: probability, weights_path="test.pth")
+
+        with mock.patch("ManufacturingVision.services_supervised.get_model", return_value=predictor):
+            for frangi_result in ("normal", "crack"):
+                with self.subTest(frangi_result=frangi_result), mock.patch(
+                    "ManufacturingVision.services.analyze_crack",
+                    return_value={"result": frangi_result},
+                ):
+                    result = analyze_crack_supervised(image)
+                    self.assertEqual(result["result"], frangi_result)
+                    self.assertEqual(result["frangi_confirmed"], frangi_result == "crack")
+                    self.assertEqual(result["localized"], frangi_result == "crack")
+
+    def test_frangi_cannot_promote_an_image_without_deepcrack_components(self):
+        image = np.zeros((200, 200, 3), dtype=np.uint8)
+        probability = np.zeros(image.shape[:2], dtype=np.float32)
+        predictor = SimpleNamespace(predict=lambda _: probability, weights_path="test.pth")
+
+        with (
+            mock.patch("ManufacturingVision.services_supervised.get_model", return_value=predictor),
+            mock.patch("ManufacturingVision.services.analyze_crack") as frangi,
+        ):
+            result = analyze_crack_supervised(image)
+            self.assertEqual(result["result"], "normal")
+            frangi.assert_not_called()
 
 
 class SlicedDetectorTests(SimpleTestCase):
@@ -57,7 +128,9 @@ class SlicedDetectorTests(SimpleTestCase):
             [], [mock.Mock(boxes=[box], names=names)], [],
         ]
         with mock.patch.object(services_detector, "_get_model", return_value=model):
-            result = services_detector.detect_defects(image, {"tiled": True})
+            # Pin imgsz so the tiling threshold does not depend on the default
+            # resolution (800 px only exceeds 2 * 320, not 2 * 640).
+            result = services_detector.detect_defects(image, {"tiled": True, "imgsz": 320})
         self.assertEqual(result["tile_count"], 3)
         self.assertEqual(model.predict.call_args_list[0].kwargs["conf"], 0.25)
         self.assertTrue(all(call.kwargs["conf"] == 0.4 for call in model.predict.call_args_list[1:]))
